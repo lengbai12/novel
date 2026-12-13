@@ -7,7 +7,7 @@ async function scenarios() {
   const store = await import('/src/store.js');
   const model = {provider:'openai', api_url:'https://synthetic.invalid/v1', model:'mock', reasoning_effort:'none'};
   const source = '第一章 雨后\n\n旅人把蓝色雨伞交给守门人，推开院门，走进院子。';
-  const prose = '合成修订正文\n\n' + '旅人走到石阶旁，向守门人询问屋主何时归来。守门人指着门边的时钟，让他在廊下等待。'.repeat(7);
+  const prose = '合成修订正文\n\n' + '旅人撑开蓝色雨伞。' + '旅人走到石阶旁，向守门人询问屋主何时归来。守门人指着门边的时钟，让他在廊下等待。'.repeat(7);
   const branch = {id:'existing', book_id:'synthetic', title:'已有路线', fork_chapter:1,
     premise:'旅人与守门人交谈', style:'简洁叙述', chapter_words:400, outline:'交谈', created_at:'2026-01-01'};
   async function reset() {
@@ -30,8 +30,19 @@ async function scenarios() {
     const schema = body.response_format?.json_schema?.schema;
     const system = body.messages[0]?.content || '';
     const kind = schema?.properties?.steps || /"steps"/.test(system) ? 'outline'
-      : schema?.properties?.summary || /"summary"/.test(system) ? 'summary' : 'prose';
+      : schema?.properties?.summary || /"summary"/.test(system) ? 'summary'
+      : /"events"/.test(system) ? 'check' : 'prose';
     calls.push({kind, body});
+    if (kind === 'check') {
+      const input=JSON.parse(body.messages.at(-1).content);
+      ok(input.passages.find(p => p.id === 'target')?.text.includes('旅人撑开蓝色雨伞'), '检查请求缺少目标句');
+      const event = (passage, kind, actor, quote, to = '') => ({passage, kind, actor, quote, to,
+        item:'蓝色雨伞', from:'', plural_hint:false});
+      return sse(JSON.stringify({events:[
+        event('original-1','give','旅人','旅人把蓝色雨伞交给守门人','守门人'),
+        event('target','use','旅人', '旅人撑开蓝色雨伞'),
+      ]}));
+    }
     if (kind === 'outline') return sse(JSON.stringify({steps:['走向石阶', '询问屋主', '等待回应', '廊下等待']}));
     if (kind === 'summary') {
       if (mode === 'archive-failure') return new Response('synthetic summary error', {status:503});
@@ -146,9 +157,27 @@ async function scenarios() {
     ok((await engine.getBranch('existing')).chapters.length===1, '修订未发布或重复发布');
     results.push('归档失败保留完整草稿且不发布；经快照恢复、反馈修订后成功发布一次');
 
+    calls=[];
+    const beforeCheck=await snapshot();
+    const check=await engine.startConsistencyCheck('existing',{chapter:1,model});
+    const checked=await terminal(engine,check.job_id);
+    ok(checked.status==='done' && checked.check_report.findings.length===1,'独立检查未生成报告');
+    ok(checked.check_report.findings[0].source_label.includes('原作第 1 章'),'证据未定位');
+    ok(calls.length===1 && calls[0].kind==='check','检查不应调用续写模型流程');
+    ok(JSON.stringify((await snapshot()).branch_chapters)===JSON.stringify(beforeCheck.branch_chapters),'检查修改了正文');
+    results.push('独立检查单次请求返回可定位引用，真实 IndexedDB 正文不变');
+
     await reset(); mode='archive-failure'; calls=[];
     const final = await engine.startContinue('existing', {model});
     await terminal(engine, final.job_id);
+    const draftCheck=await engine.startConsistencyCheck('existing',{chapter:1,draftJobId:final.job_id,model});
+    const draftChecked=await terminal(engine,draftCheck.job_id);
+    ok(draftChecked.draft===prose && draftChecked.check_report.draft_job_id===final.job_id,'检查未保留未发布草稿');
+    // 刷新测试仍以失败草稿为起点；确认检查后草稿可继续修订。
+    mode='archive-failure';
+    const failedRevision=await engine.startRevise(draftCheck.job_id,{feedback:'核实雨伞归属',model});
+    await terminal(engine,failedRevision.job_id);
+    results.push('未发布草稿检查后仍保留完整正文且可按反馈修订');
     localStorage.setItem('qilu.book', 'synthetic');
     return results;
   } finally { window.fetch=nativeFetch; }

@@ -144,6 +144,26 @@ try {
   assert.match(revision.text, /^刷新后修订正文/);
   assert.deepEqual(revision.calls, ['prose', 'summary']);
   console.log('PASS 真正刷新页面后经公开修订 API 完成正文/记忆发布一次');
+  await evaluate(`(() => {
+    const job=JSON.parse(sessionStorage.getItem('qilu.job-recovery'));
+    job.published=false; job.status='done'; job.draft='界面合成完整草稿';job.draft_chapter=2;
+    job.check_report={chapter:2,draft_job_id:'synthetic-source',scope:'合成证据范围',model:'mock',checked_at:'测试',
+      findings:[{id:1,category:'custody',certainty:'conflict',reason:'缺少取回蓝伞动作',target_quote:'旅人撑伞',
+        source_label:'原作第 1 章',evidence_quote:'雨伞交给守门人',target_offset:0,evidence_offset:0}]};
+    sessionStorage.setItem('qilu.job-recovery',JSON.stringify(job));
+  })()`);
+  await navigate('Page.reload');
+  await evaluate(`new Promise((resolve,reject)=>{
+    const end=Date.now()+5000;const check=()=>{
+      const button=Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='确认问题');
+      if(button){button.click();resolve();}else if(Date.now()>end)reject(Error('检查报告未渲染'));else setTimeout(check,10);
+    };check();
+  })`);
+  await evaluate(`new Promise(resolve=>setTimeout(resolve,50))`);
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='带入草稿修订反馈').click()`);
+  await evaluate(`new Promise(resolve=>setTimeout(resolve,50))`);
+  assert.match(await evaluate(`document.querySelector('textarea[aria-label="草稿修订反馈"]').value`), /缺少取回蓝伞动作/);
+  console.log('PASS 检查结果 UI 可确认问题并带入草稿修订反馈');
   // 关闭旧面板也会清除最新任务快照；此时所有任务均已结束。
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent==='关闭').click()`);
   await evaluate(`new Promise(resolve => setTimeout(resolve, 50))`);
@@ -179,6 +199,67 @@ try {
   assert.equal(credentialResult.saved, 'https://old.synthetic.invalid/v1');
   assert.equal(credentialResult.keyInput, '');
   console.log('PASS 实际设置表单换源留空 Key 显示阻止提示，未发送请求、未覆盖原配置');
+  // 使用实际按钮和真实 IndexedDB 验证两条续查路径。
+  await evaluate(`(async()=>{
+    const {exportData, importData} = await import('/src/store.js');
+    const data = JSON.parse(await exportData());
+    data.chapters[0].text = '旅人将蓝伞交给守门人。' + '廊下吹过一阵微风。'.repeat(600);
+    await importData(JSON.stringify(data));
+    localStorage.setItem('qilu.book', 'synthetic');
+    localStorage.setItem('qilu.branch', 'existing');
+    sessionStorage.clear();
+  })()`);
+  await page('Page.addScriptToEvaluateOnNewDocument', {source: `
+    window.fetch = async (url, options) => {
+      if (String(url) === 'https://old.synthetic.invalid/v1/models') {
+        return Response.json({data:[{id:'mock'}]});
+      }
+      if (String(url) !== 'https://old.synthetic.invalid/v1/chat/completions') throw Error('意外联网请求');
+      const request = JSON.parse(options.body);
+      const target = JSON.parse(request.messages.at(-1).content).passages.some(part => part.id === 'target');
+      const calls = JSON.parse(sessionStorage.getItem('test-check-calls') || '[]');
+      calls.push(target ? 'target' : 'history');
+      sessionStorage.setItem('test-check-calls', JSON.stringify(calls));
+      if (target && calls.filter(call => call === 'target').length <= 2) return new Response('合成限流', {status:429});
+      return new Response('data: '+JSON.stringify({choices:[{delta:{content:'{"events":[]}'},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n');
+    };
+  `});
+  await navigate('Page.reload');
+  async function clickAndReadCheck(label, expectedReused) {
+    return evaluate(`(async()=>{
+      const waitFor = async predicate => {
+        for (let attempt=0; attempt<400; attempt+=1) {
+          const value=predicate(); if (value) return value;
+          await new Promise(resolve=>setTimeout(resolve,25));
+        }
+        throw Error('等待检查界面超时：'+document.body.innerText.slice(0,500));
+      };
+      const previous=JSON.parse(sessionStorage.getItem('qilu.job-recovery'))?.id;
+      const button=await waitFor(()=>[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(label)} && !b.disabled));
+      button.click();
+      return waitFor(()=>{
+        const job=JSON.parse(sessionStorage.getItem('qilu.job-recovery'));
+        const report=document.querySelector('[aria-label="一致性检查结果"]');
+        return job?.id!==previous && job?.status==='done' && job.check_report?.coverage?.reused===${expectedReused} && report?.textContent.includes('完成 ') && {report:job.check_report,text:report.textContent,calls:JSON.parse(sessionStorage.getItem('test-check-calls'))};
+      });
+    })()`);
+  }
+  const interrupted = await clickAndReadCheck('检查所选章节', 0);
+  const {checked,total} = interrupted.report.coverage;
+  assert.ok(checked > 0);
+  assert.equal(checked, total - 1);
+  assert.match(interrupted.text, /HTTP 429/);
+  const retried = await clickAndReadCheck('继续检查未完成批次', checked);
+  assert.deepEqual(retried.calls.slice(interrupted.calls.length), ['target']);
+  assert.equal(retried.report.incomplete, true);
+  await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='关闭').click()`);
+  assert.equal(await evaluate(`sessionStorage.getItem('qilu.job-recovery')`), null);
+  await navigate('Page.reload');
+  const resumed = await clickAndReadCheck('检查所选章节', checked);
+  assert.deepEqual(resumed.calls.slice(retried.calls.length), ['target']);
+  assert.equal(resumed.report.incomplete, false);
+  assert.equal(resumed.report.coverage.checked, total);
+  console.log('PASS 通过实际按钮续查，以及关闭面板、刷新后重新检查：均只请求缺失批次');
   assert.deepEqual(exceptions, []);
   console.log('PASS 真实失败任务草稿经页面刷新恢复、关闭清除，无 JS 异常');
 } finally {
