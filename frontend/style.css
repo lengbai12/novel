@@ -725,3 +725,7 @@ h1 { font-size: 29px; margin-bottom: 30px; padding-bottom: 20px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.consistency-panel, .consistency-report { padding: 14px 18px; background: #fffdf8; border: 1px solid #e0dacd; border-radius: 8px; margin: 10px 0; }
+.consistency-panel p, .consistency-report p { color: #70777b; margin: 8px 0; font-size: 12px; }
+.consistency-finding { margin: 14px 0; padding: 12px; border: 1px solid #e0dacd; border-radius: 6px; }
+.consistency-finding blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #2f6b5f; white-space: pre-wrap; overflow-wrap: anywhere; background: #f1eee7; }

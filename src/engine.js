@@ -1,14 +1,17 @@
+import {checkExplicitLocations} from './location-check.js';
 import {Cancelled, Conflict} from './errors.js';
 import {chapterGoal} from './goals.js';
 import {bookLanguage, evidenceContext, globalMemory, readBook, summarize} from './memory.js';
 import {
-  ModelError, REASONING_BUDGETS, normalizeConfig, providerContext, streamCompletion, tokenBytes,
+  ModelError, REASONING_BUDGETS, identity, normalizeConfig, providerContext, streamCompletion, tokenBytes,
 } from './model.js';
 import {req, transact} from './store.js';
 import {parseBook} from './text.js';
 import {validateBranchInput} from './validation.js';
 import {jobOwnsBranch} from './jobs.js';
 import {saveJob, loadJob, clearJob} from './job-recovery.js';
+import {checkSources} from './consistency.js';
+import {batchCustodySources, checkCustodyBatches, custodyPrompt, CUSTODY_SYSTEM, EXTRACT_SCHEMA} from './custody-check.js';
 
 const MAX_CONCURRENCY = 1;
 const WORKING_TOKENS = 100000;
@@ -38,7 +41,7 @@ function check(job) {
 
 function update(job, patch) {
   Object.assign(job, patch);
-  if (['status', 'draft', 'draft_chapter', 'result', 'published'].some(key => Object.hasOwn(patch, key))) {
+  if (['status', 'draft', 'draft_chapter', 'result', 'published', 'check_report'].some(key => Object.hasOwn(patch, key))) {
     job.recovery_error = saveJob(job);
   }
 }
@@ -629,7 +632,7 @@ export async function startRevise(jobId, {feedback, model}) {
   if (!text) throw new Error('请提供非空的编辑反馈。');
   const previous = getJob(jobId);
   if (previous.published) throw new Conflict('该任务的正文已经保存，不能再次作为未保存草稿修订。');
-  if (!['error', 'cancelled'].includes(previous.status)) {
+  if (!['error', 'cancelled'].includes(previous.status) && !(previous.status === 'done' && previous.check_report?.draft_job_id)) {
     throw new Conflict('只能修订已失败或已取消的任务；请等待运行中的任务结束。');
   }
   const branchId = previous.result.branch_id || previous.branch_id;
@@ -639,6 +642,70 @@ export async function startRevise(jobId, {feedback, model}) {
   }
   const revision = {draft: previous.draft, feedback: text, chapter: previous.draft_chapter};
   return submit({config, branchId, revision, work: ctx => reviseJob(ctx, branchId, revision)});
+}
+
+export async function startConsistencyCheck(branchId, {chapter, draftJobId = null, model}) {
+  const config = normalizeConfig(model);
+  const branch = await requireBranch(branchId);
+  checkNotGenerating(branchId, '该支线正在生成，请完成后再检查。');
+  let text;
+  if (draftJobId) {
+    const job = getJob(draftJobId);
+    if ((!['error','cancelled'].includes(job.status) && !(job.status === 'done' && job.check_report?.draft_job_id)) || job.published
+      || (job.branch_id || job.result?.branch_id) !== branchId || job.draft_chapter !== chapter) {
+      throw new Conflict('草稿状态或所属支线已变化，请重新选择。');
+    }
+    assertRevisable(branch, chapter);
+    text = job.draft;
+  } else {
+    text = branch.chapters.find(row => row.number === chapter)?.text;
+  }
+  const original = await transact(['chapters'], 'readonly', s => req(s.chapters.getAll(ownedRange(branch.book_id))));
+  const sources = checkSources(original, branch.chapters, branch.fork_chapter, chapter, text);
+  const budget = Math.min(12000, Math.min(providerContext(config), WORKING_TOKENS) - 8000
+    - tokenBytes(CUSTODY_SYSTEM) - tokenBytes(JSON.stringify(EXTRACT_SCHEMA)) - 2048);
+  const batches = batchCustodySources(sources, budget);
+  const checkpointId = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+    version: 1, branchId, chapter, model: identity(config), sources, budget,
+    system: CUSTODY_SYSTEM, schema: EXTRACT_SCHEMA,
+  })));
+  const batchKey = index => `consistency:${checkpointId}:${index}`;
+  return submit({config, branchId, work: async ctx => {
+    ctx.update({stage: `独立检查 IF 第${chapter}章`, result: {book_id: branch.book_id, branch_id: branchId}});
+    if (draftJobId) ctx.update({draft: text, draft_chapter: chapter});
+    ctx.update({progress: 0, total: batches.length});
+    const {findings: custodyFindings, incomplete, transitions, coverage, repaired} = await checkCustodyBatches(sources, batches, {
+      check: ctx.check,
+      checkpoint: {
+        async load(index) {
+          const row = await transact(['summary_cache'], 'readonly', s => req(s.summary_cache.get(batchKey(index))));
+          return row ? JSON.parse(row.text) : null;
+        },
+        save(index, raw) {
+          // 只缓存抽取结构；密钥和接口错误详情不会写入。
+          const events = raw.events.map(({passage, kind, item, actor, to, from, quote, plural_hint}) =>
+            ({passage, kind, item, actor, to, from, quote, plural_hint}));
+          return transact(['summary_cache'], 'readwrite', s => req(s.summary_cache.put({
+            digest: batchKey(index), text: JSON.stringify({events}),
+          })));
+        },
+      },
+      progress: (progress, total) => ctx.update({progress, total}),
+      extract: async batch => {
+        const {content} = await ctx.generate(CUSTODY_SYSTEM, custodyPrompt(batch),
+          {maxTokens: 8000, temperature: 0.1, schema: EXTRACT_SCHEMA, thinking: false});
+        return JSON.parse(content);
+      },
+    });
+    const findings = [...custodyFindings, ...checkExplicitLocations(sources)]
+      .map((finding, index) => ({...finding, id: index + 1}));
+    const preview = incomplete ? '检查未完成：部分批次未通过校验或请求失败。'
+      : findings.length ? `发现 ${findings.length} 条待复核问题。` : '本次未发现明确矛盾；仅检查物品持有和明确同时的位置描述。';
+    ctx.update({check_report: {branch_id: branchId, chapter, draft_job_id: draftJobId,
+      findings, incomplete, transitions, coverage, repaired, checked_at: timestamp(), model: config.model,
+      source_count: sources.length, scope: `物品持有与人物位置初筛 · 原作第1—${branch.fork_chapter}章、此前 IF 正文及目标章内部`}, preview});
+    return {book_id: branch.book_id, branch_id: branchId};
+  }});
 }
 
 export function getJob(jobId) {
