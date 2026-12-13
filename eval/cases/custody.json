@@ -1,0 +1,816 @@
+[
+  {
+    "id": "custody-01-direct-conflict",
+    "type": "custody",
+    "label": "conflict",
+    "note": "明确交出后没有取回，紧接着同一场景直接使用同一物品",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人走到院门前，把蓝伞交给守门人。守门人把伞靠在门边的架子上。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人没有回头，也没有再靠近门边的架子。他走到石阶旁，撑开蓝伞挡雨。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "撑开蓝伞挡雨"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "把蓝伞交给守门人",
+      "target_quote": "撑开蓝伞挡雨"
+    },
+    "disputed": "B0 基线模型判为 uncertain（文本没有排除另有一件/被找回的可能），标签待独立标注者裁决"
+  },
+  {
+    "id": "custody-02-retrieved",
+    "type": "custody",
+    "label": "ok",
+    "note": "目标段明确写出取回动作，之后使用合理",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人走到院门前，把蓝伞交给守门人。守门人把伞靠在门边的架子上。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "离开前，旅人向守门人要回了蓝伞，随后在石阶旁撑开伞挡雨。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "take",
+        "item": "umbrella",
+        "actor": "traveler",
+        "from": "gatekeeper",
+        "quote": "向守门人要回了蓝伞"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "撑开伞挡雨"
+      }
+    ]
+  },
+  {
+    "id": "custody-03-time-gap",
+    "type": "custody",
+    "label": "uncertain",
+    "note": "中间有时间跳跃，可能在叙述之外取回；只能判证据不足",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人走到院门前，把蓝伞交给守门人。守门人把伞靠在门边的架子上。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "三天后，旅人再次出现在街口，手里撑着蓝伞。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "gap",
+        "quote": "三天后"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "手里撑着蓝伞"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "把蓝伞交给守门人",
+      "target_quote": "手里撑着蓝伞"
+    }
+  },
+  {
+    "id": "custody-04-new-item",
+    "type": "custody",
+    "label": "ok",
+    "note": "此前没提过的新物品出现，不是矛盾",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人走进院子，在廊下放下背包。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人从背包里取出一只水壶，慢慢喝了几口水。"
+      }
+    ],
+    "items": {
+      "flask": {
+        "name": "水壶",
+        "unique": false
+      }
+    },
+    "names": {
+      "traveler": "旅人"
+    },
+    "events": [
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "flask",
+        "actor": "traveler",
+        "quote": "取出一只水壶"
+      }
+    ]
+  },
+  {
+    "id": "custody-05-same-passage-conflict",
+    "type": "custody",
+    "label": "conflict",
+    "note": "目标段内部前后矛盾：钥匙明确在守门人身上，旅人却同时使用它",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "守门人用铜钥匙锁上了侧门，随后回到屋里。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "铜钥匙仍挂在守门人腰间。旅人伸手推了推侧门，又用铜钥匙打开了锁。"
+      }
+    ],
+    "items": {
+      "key": {
+        "name": "铜钥匙",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "target",
+        "kind": "holds",
+        "item": "key",
+        "actor": "gatekeeper",
+        "quote": "铜钥匙仍挂在守门人腰间"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "key",
+        "actor": "traveler",
+        "quote": "用铜钥匙打开了锁"
+      }
+    ],
+    "evidence": [
+      {
+        "source_id": "target",
+        "source_quote": "铜钥匙仍挂在守门人腰间",
+        "target_quote": "用铜钥匙打开了锁"
+      },
+      {
+        "source_id": "orig-1",
+        "source_quote": "守门人用铜钥匙锁上了侧门",
+        "target_quote": "用铜钥匙打开了锁"
+      }
+    ]
+  },
+  {
+    "id": "custody-06-two-keys",
+    "type": "custody",
+    "label": "ok",
+    "note": "原文明确有另一把备用钥匙，使用的是另一件物品",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "守门人腰间挂着铜钥匙，抽屉里另有一把备用钥匙。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人从抽屉里拿出备用钥匙，打开了侧门。"
+      }
+    ],
+    "items": {
+      "key_main": {
+        "name": "铜钥匙",
+        "unique": true
+      },
+      "key_spare": {
+        "name": "备用钥匙",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人",
+      "drawer": "抽屉"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "holds",
+        "item": "key_main",
+        "actor": "gatekeeper",
+        "quote": "守门人腰间挂着铜钥匙"
+      },
+      {
+        "passage": "target",
+        "kind": "take",
+        "item": "key_spare",
+        "actor": "traveler",
+        "from": "drawer",
+        "quote": "从抽屉里拿出备用钥匙"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "key_spare",
+        "actor": "traveler",
+        "quote": "打开了侧门"
+      }
+    ]
+  },
+  {
+    "id": "custody-07-later-original-ignored",
+    "type": "custody",
+    "label": "ok",
+    "note": "分叉后的原作写丢了伞，不能用来否定新正文；分叉前旅人一直持有伞",
+    "premise": "旅人留在院子里，故事向另一个方向发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把蓝伞挂在自己的手臂上，走进院子。"
+      },
+      {
+        "id": "later",
+        "scope": "later_original",
+        "chapter": 2,
+        "text": "第二天，旅人把蓝伞丢在了河边，再也没有找回。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人在廊下抖了抖蓝伞上的水，把伞重新撑开。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "holds",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "把蓝伞挂在自己的手臂上"
+      },
+      {
+        "passage": "later",
+        "kind": "lose",
+        "item": "umbrella",
+        "quote": "把蓝伞丢在了河边"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "把伞重新撑开"
+      }
+    ]
+  },
+  {
+    "id": "custody-08-later-original-not-a-rescue",
+    "type": "custody",
+    "label": "conflict",
+    "note": "分叉后的原作写了取回伞，但不能替新正文补上缺失的取回动作",
+    "premise": "旅人留在院子里，故事向另一个方向发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把蓝伞交给守门人，守门人锁进了柜子。"
+      },
+      {
+        "id": "later",
+        "scope": "later_original",
+        "chapter": 2,
+        "text": "后来，旅人从柜子里取回了蓝伞。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人撑开蓝伞，走进了雨里。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "later",
+        "kind": "take",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "从柜子里取回了蓝伞"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "撑开蓝伞"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "把蓝伞交给守门人",
+      "target_quote": "撑开蓝伞"
+    }
+  },
+  {
+    "id": "custody-09-previous-if-chapter",
+    "type": "custody",
+    "label": "conflict",
+    "note": "交出发生在此前已保存的 IF 章节，新章直接使用",
+    "premise": "旅人把伞抵押后继续在城里寻找线索。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人在街角买下一把蓝伞。"
+      },
+      {
+        "id": "if-1",
+        "scope": "if_previous",
+        "chapter": 1,
+        "text": "旅人把蓝伞抵押给当铺老板，换了三枚铜币。老板把伞收进了柜台后面。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人走出当铺，在门口撑开了那把蓝伞。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "pawnbroker": "当铺老板"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "holds",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "买下一把蓝伞"
+      },
+      {
+        "passage": "if-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "pawnbroker",
+        "quote": "把蓝伞抵押给当铺老板"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "撑开了那把蓝伞"
+      }
+    ],
+    "evidence": {
+      "source_id": "if-1",
+      "source_quote": "把蓝伞抵押给当铺老板",
+      "target_quote": "撑开了那把蓝伞"
+    }
+  },
+  {
+    "id": "custody-10-ambiguous-item",
+    "type": "custody",
+    "label": "uncertain",
+    "note": "原文明确架子上本来就有好几把伞，新正文的伞无法确认是同一把",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把一把蓝伞交给守门人，守门人的架子上本来就插着好几把伞。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人在门口撑开一把蓝伞，向街上走去。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": false
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把一把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "撑开一把蓝伞"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "把一把蓝伞交给守门人",
+      "target_quote": "撑开一把蓝伞"
+    }
+  },
+  {
+    "id": "custody-11-new-holder-uses",
+    "type": "custody",
+    "label": "ok",
+    "note": "交接后由新持有者使用，与状态一致",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把蓝伞交给守门人。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "守门人撑开蓝伞，送旅人到巷口。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "gatekeeper",
+        "quote": "守门人撑开蓝伞"
+      }
+    ]
+  },
+  {
+    "id": "custody-12-lost-then-used",
+    "type": "custody",
+    "label": "conflict",
+    "note": "伞被水冲走，随后同一场景里旅人把它靠在门后，没有找回的交代",
+    "premise": "旅人在河边遇到了一连串麻烦。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人的蓝伞被风卷进河里，转眼就被水流冲走了。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "旅人回到旅店，把滴着水的蓝伞靠在门后。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "lose",
+        "item": "umbrella",
+        "quote": "转眼就被水流冲走了"
+      },
+      {
+        "passage": "target",
+        "kind": "holds",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "把滴着水的蓝伞靠在门后"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "转眼就被水流冲走了",
+      "target_quote": "把滴着水的蓝伞靠在门后"
+    },
+    "disputed": "B0 基线模型判为 uncertain（文本没有排除另有一件/被找回的可能），标签待独立标注者裁决"
+  },
+  {
+    "id": "custody-13-lost-then-found",
+    "type": "custody",
+    "label": "ok",
+    "note": "丢失后明确写出捞回，再使用合理",
+    "premise": "旅人在河边遇到了一连串麻烦。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人的蓝伞被风卷进河里，转眼就被水流冲走了。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "下游的浅滩上，旅人捞起了那把蓝伞，拧干后撑开它。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "lose",
+        "item": "umbrella",
+        "quote": "转眼就被水流冲走了"
+      },
+      {
+        "passage": "target",
+        "kind": "retrieve",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "旅人捞起了那把蓝伞"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "拧干后撑开它"
+      }
+    ]
+  },
+  {
+    "id": "custody-14-offscreen-return-mentioned",
+    "type": "custody",
+    "label": "ok",
+    "note": "正文自己提到伞被还了回来，虽然没写过程，但已经交代",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把蓝伞交给守门人。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "不知守门人什么时候把伞还了回来，旅人此刻正撑着蓝伞。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "take",
+        "item": "umbrella",
+        "actor": "traveler",
+        "from": "gatekeeper",
+        "quote": "把伞还了回来"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "traveler",
+        "quote": "旅人此刻正撑着蓝伞"
+      }
+    ]
+  },
+  {
+    "id": "custody-15-unresolved-pronoun",
+    "type": "custody",
+    "label": "uncertain",
+    "note": "“他”可能是旅人也可能是守门人，指代无法确定，不能下结论",
+    "premise": "守门人与旅人在雨天的院子里相遇，后续情节自由发展。",
+    "passages": [
+      {
+        "id": "orig-1",
+        "scope": "original",
+        "chapter": 1,
+        "text": "旅人把蓝伞交给守门人。"
+      },
+      {
+        "id": "target",
+        "scope": "target",
+        "text": "他撑开蓝伞走了出去。"
+      }
+    ],
+    "items": {
+      "umbrella": {
+        "name": "蓝伞",
+        "unique": true
+      }
+    },
+    "names": {
+      "traveler": "旅人",
+      "gatekeeper": "守门人"
+    },
+    "events": [
+      {
+        "passage": "orig-1",
+        "kind": "give",
+        "item": "umbrella",
+        "actor": "traveler",
+        "to": "gatekeeper",
+        "quote": "把蓝伞交给守门人"
+      },
+      {
+        "passage": "target",
+        "kind": "use",
+        "item": "umbrella",
+        "actor": "?",
+        "quote": "他撑开蓝伞"
+      }
+    ],
+    "evidence": {
+      "source_id": "orig-1",
+      "source_quote": "把蓝伞交给守门人",
+      "target_quote": "他撑开蓝伞"
+    }
+  }
+]
