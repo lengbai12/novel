@@ -56,6 +56,11 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function CheckCitation({label, offset, quote, onOpen}) {
+  return <><p>{label} · 字符位置 {offset + 1}</p><blockquote>{quote}</blockquote>
+    <Button size="small" onClick={onOpen}>查看{label}原文</Button></>;
+}
+
 function App() {
   const [books, setBooks] = useState([]);
   const [book, setBook] = useState(null);
@@ -83,6 +88,8 @@ function App() {
   const [revisionFeedback, setRevisionFeedback] = useState('');
   const [checkChapter, setCheckChapter] = useState(null);
   const [checkDecisions, setCheckDecisions] = useState({});
+  const [checkCitation, setCheckCitation] = useState(null);
+  const citationMark = useRef(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
   const [form] = Form.useForm();
@@ -112,6 +119,10 @@ function App() {
   const outputText = job?.preview || job?.draft || '';
   const draftText = typeof job?.draft === 'string' ? job.draft : '';
   const showDraft = !!draftText.trim() && !!job?.preview && draftText !== job.preview;
+  const report = job?.check_report;
+  const coverage = report?.coverage;
+  const repairs = (report?.repaired?.relocated ?? 0) + (report?.repaired?.direction ?? 0);
+  const checkFeedback = report ? confirmedFeedback(report.findings, checkDecisions) : '';
 
   async function refreshStatus() {
     setStatus(await engine.status());
@@ -284,6 +295,7 @@ function App() {
     download('novel-if-data.json', new Blob([await exportData()], {type: 'application/json'}));
   }
   async function refreshAfterJob(completed) {
+    if (completed.check_report) return; // 独立检查不会更新书库或阅读进度。
     await refreshBooks();
     const selected = current.current.book;
     if (!selected || (completed.result?.book_id && String(completed.result.book_id) !== String(selected.id))) return;
@@ -393,6 +405,27 @@ function App() {
     try { await navigator.clipboard.writeText(text); setCopyState('已复制'); }
     catch { setError('复制失败，请手动选中文本复制'); }
   }
+  async function openCheckCitation(item, target) {
+    const report = job.check_report;
+    const sourceId = target ? 'target' : item.source_id;
+    const quote = target ? item.target_quote : item.evidence_quote;
+    const offset = target ? item.target_offset : item.evidence_offset;
+    const bookId = job.result?.book_id;
+    let row;
+    if (sourceId === 'target' && report.draft_job_id) {
+      row = {title: `IF 第 ${report.chapter} 章 · 未保存草稿`, text: job.draft};
+    } else if (sourceId?.startsWith('original-')) {
+      row = await engine.getChapter(bookId, Number(sourceId.slice('original-'.length)));
+    } else if (sourceId === 'target' || sourceId?.startsWith('if-')) {
+      const number = sourceId === 'target' ? report.chapter : Number(sourceId.slice('if-'.length));
+      const sourceBranch = await engine.getBranch(report.branch_id);
+      if (sourceBranch.book_id === bookId) row = sourceBranch.chapters.find(chapter => chapter.number === number);
+    }
+    if (!row || !Number.isInteger(offset) || offset < 0 || row.text?.slice(offset, offset + quote.length) !== quote) {
+      throw new Error('正文已变化，无法定位此引用；请重新检查。');
+    }
+    setCheckCitation({title: row.title, text: row.text, offset, quote});
+  }
   function closeJob() {
     engine.dismissJob(job?.id);
     setJob(null);
@@ -467,14 +500,41 @@ function App() {
     <div className="workbench">
       <header className="toolbar"><div className="brand-block"><span className="brand">小说工作台</span></div><Select aria-label="选择小说" className="book-select" placeholder="选择小说" value={book?.id} loading={loading} options={books.map(b => ({value: b.id, label: b.title}))} onChange={guard(id => openBook(id))}/><Button onClick={() => setImportOpen(true)}>导入</Button><Button onClick={openSettings}>我的模型</Button><Button onClick={guard(exportAll)}>导出数据</Button><Upload accept=".json,application/json" showUploadList={false} disabled={!!jobId || submitting} beforeUpload={selected => { guard(async () => setPendingImport(await selected.text()))(); return false; }}><Button disabled={!!jobId || submitting}>导入数据</Button></Upload><Button className="help-button" href="help.html" target="_blank" rel="noopener noreferrer" aria-label="打开使用帮助">帮助</Button><Tag bordered={false} className={`model-status ${visitorClass}`} color={visitorReady ? 'success' : 'warning'} title={`${VISITOR_PROVIDERS[visitorModel.provider]?.label || visitorModel.provider} · ${visitorModel.model} · 思考：${visitorModel.reasoning_effort} · 任务 ${status.active_jobs ?? 0}/${status.max_concurrency ?? 1}`}>{visitorLabel} · {status.active_jobs ?? 0}/{status.max_concurrency ?? 1}</Tag></header>
       {error && <Alert type="error" message={error} closable onClose={() => setError('')} showIcon/>}
-      {branch && <section className="consistency-panel" aria-label="一致性检查入口"><Space wrap><strong>独立一致性检查</strong><Select aria-label="检查 IF 章节" placeholder="选择已保存章节" value={checkChapter} onChange={setCheckChapter} style={{minWidth: 220}} options={branch.chapters.map(c => ({value:c.number,label:`IF ${c.number} · ${c.title}`}))}/><Button disabled={locked || !checkChapter} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(branch.id, {chapter:checkChapter, model})))}>检查所选章节</Button></Space><p>检查物品持有，并初筛明确同时的人物位置描述。使用分叉前原文与此前 IF 正文；会按证据长度分批调用模型。同一章节、正文和模型设置下再次检查，会跳过已完成的批次。</p></section>}
+      {branch && <section className="consistency-panel" aria-label="一致性检查入口"><Space wrap><strong>独立一致性检查</strong><Select aria-label="检查 IF 章节" placeholder="选择已保存章节" value={checkChapter} onChange={setCheckChapter} style={{minWidth: 220}} options={branch.chapters.map(c => ({value:c.number,label:`IF ${c.number} · ${c.title}`}))}/><Button disabled={locked || !checkChapter} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(branch.id, {chapter:checkChapter, model})))}>检查所选章节</Button></Space><p>从目标章提取物品，检索分叉章及之前的原作和此前 IF 正文；只把命中处及相邻上下文发给模型。另初筛目标章内明确同时的人物位置。</p></section>}
       {(job || jobId) && <section className="job-panel" aria-label="后台任务"><div className="job-row"><span role="status" className={`job-status ${job?.status || 'queued'}`}>{({done: '任务完成', error: '任务失败', cancelled: '已取消', running: '运行中', queued: '排队中'})[job?.status] || '提交成功'} · {job?.stage || ''}</span><Space size={6} wrap><span className="job-meta">{outputText.length} 字{job?.reasoning_chars ? ` · 思考 ${job.reasoning_chars} 字` : ''}</span>{jobId ? <Button danger onClick={guard(async () => { await engine.cancelJob(jobId); setJob(j => ({...j, stage: '已请求取消'})); })}>取消任务</Button> : <Button type="text" onClick={guard(closeJob)}>关闭</Button>}</Space></div><Progress aria-label="任务进度" percent={job?.total ? Math.min(100, Math.round(100 * (job.progress || 0) / job.total)) : 0} status={job?.status === 'error' ? 'exception' : job?.status === 'done' ? 'success' : 'active'} size="small" format={() => job?.total ? `${job.progress || 0}/${job.total}` : ''}/>
         {job?.recovery_error && <Alert type="warning" showIcon message={job.recovery_error}/>}
         {job?.recovered && <Alert type="info" showIcon message="已恢复本标签页最近任务。未完成任务不会自动继续；关闭面板将清除恢复记录。"/>}
         <div className="job-output-wrap"><div className="job-output-bar"><span>模型输出{job?.status === 'running' ? ' · 实时' : ''}</span><Space size={10} wrap><Checkbox checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)}>自动滚动</Checkbox><Button type="link" size="small" disabled={!outputText} onClick={() => copyOutput(outputText)}>{copyState || '复制'}</Button><Button type="link" size="small" disabled={!outputText} onClick={() => setOutputOpen(true)}>放大查看</Button></Space></div><pre className="job-output" ref={outputRef}>{outputText || '等待模型输出…'}</pre></div>
         {showDraft && <div className="job-output-wrap"><div className="job-output-bar"><span>{job?.published ? '本次正文（已保存）' : '最后完整草稿（未保存）'}</span><Space size={10}><Button type="link" size="small" onClick={() => copyOutput(draftText)}>{copyState || '复制'}</Button><Button type="link" size="small" onClick={() => setOutputOpen(true)}>放大查看</Button></Space></div><pre className="job-output job-draft">{draftText}</pre></div>}
         {revisionAvailable && <Button disabled={locked || !revisionMetadataReady} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(job.branch_id || job.result.branch_id, {chapter:job.draft_chapter, draftJobId:job.id, model})))}>检查未保存草稿</Button>}
-        {job?.check_report && <section className="consistency-report" aria-label="一致性检查结果"><h3>IF 第 {job.check_report.chapter} 章 · 检查结果</h3><p>{job.check_report.scope} · {job.check_report.model} · {job.check_report.checked_at}</p><Alert type={job.check_report.incomplete ? 'warning' : 'info'} showIcon message={job.check_report.incomplete ? '检查未完成：部分批次请求失败或证据无法校验。' : job.check_report.findings.length ? '以下是依据正文得到的待复核问题。' : '本次未发现明确矛盾；检查范围为物品持有和明确同时的人物位置描述。'}/>{job.check_report.coverage && <p>完成 {job.check_report.coverage.checked}/{job.check_report.coverage.total} 批{job.check_report.coverage.failed.length > 0 && `；未完成批次：${job.check_report.coverage.failed.map(batch => `${batch.batch}（${batch.sources.join('、')}：${batch.reason || '原因未记录'}）`).join('，')}`}</p>}{job.check_report.coverage?.reused > 0 && <p>本次复用 {job.check_report.coverage.reused} 个已完成批次。</p>}{job.check_report.coverage?.cacheErrors > 0 && <Alert type="warning" message="部分断点读取或保存失败，下次可能需要重新检查这些批次。"/>}{job.check_report.incomplete && job.check_report.coverage && <Button disabled={locked} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(job.check_report.branch_id, {chapter: job.check_report.chapter, draftJobId: job.check_report.draft_job_id ? job.id : null, model})))}>继续检查未完成批次</Button>}{(job.check_report.repaired?.relocated > 0 || job.check_report.repaired?.direction > 0) && <p>已按原文自动纠正 {job.check_report.repaired.relocated + job.check_report.repaired.direction} 处模型的标注（段落归属或交接方向），引用均已核对存在。</p>}{job.check_report.transitions?.length > 0 && <details><summary>有交接依据的持有变化</summary><ul>{job.check_report.transitions.map((event, index) => <li key={index}>{event.item}：{event.quote}</li>)}</ul></details>}{job.check_report.findings.map(item => <div className="consistency-finding" key={item.id}><Space wrap><Tag color={item.certainty==='conflict'?'orange':'default'}>{item.certainty==='conflict'?'疑似明确冲突':'证据不足'}</Tag><strong>{{location:'人物位置',custody:'物品持有',knowledge:'知情范围'}[item.category]}</strong><span>{item.reason}</span></Space><p>目标章引用 · 字符位置 {item.target_offset + 1}</p><blockquote>{item.target_quote}</blockquote><p>{item.source_label} · 字符位置 {item.evidence_offset + 1}</p><blockquote>{item.evidence_quote}</blockquote><Space><Button type={checkDecisions[item.id]==='confirmed'?'primary':'default'} onClick={() => setCheckDecisions(d => ({...d,[item.id]:'confirmed'}))}>确认问题</Button><Button type={checkDecisions[item.id]==='rejected'?'primary':'default'} onClick={() => setCheckDecisions(d => ({...d,[item.id]:'rejected'}))}>驳回</Button></Space></div>)}<Space wrap><Button disabled={!confirmedFeedback(job.check_report.findings,checkDecisions)} onClick={() => copyOutput(confirmedFeedback(job.check_report.findings,checkDecisions))}>复制确认的问题</Button>{revisionAvailable && <Button disabled={!confirmedFeedback(job.check_report.findings,checkDecisions)} onClick={() => setRevisionFeedback(confirmedFeedback(job.check_report.findings,checkDecisions))}>带入草稿修订反馈</Button>}</Space><p>已保存章节本版仅检查、复制反馈，不覆盖正文。确认／驳回选择仅在当前面板保留。</p></section>}
+        {report && <section className="consistency-report" aria-label="一致性检查结果">
+          <h3>IF 第 {report.chapter} 章 · 检查结果</h3>
+          <p>{report.scope} · {report.model} · {report.checked_at}</p>
+          <Alert type={report.incomplete ? 'warning' : 'info'} showIcon message={report.incomplete
+            ? '检查未完成：部分批次请求失败或证据无法校验。'
+            : report.findings.length ? '以下是依据正文得到的待复核问题。' : '本次未找到待复核问题，不代表全文无矛盾。'}/>
+          {coverage && <p>完成 {coverage.checked}/{coverage.total} 批{coverage.failed.length > 0 && `；未完成批次：${coverage.failed.map(batch => `${batch.batch}（${batch.sources.join('、')}：${batch.reason || '原因未记录'}）`).join('，')}`}</p>}
+          {coverage?.historyTotal !== undefined && <p>检索范围内 {coverage.historyTotal} 个前文段，命中 {coverage.historyMatched} 段；只核对命中处及相邻上下文。</p>}
+          {coverage?.reused > 0 && <p>本次复用 {coverage.reused} 个已完成批次。</p>}
+          {coverage?.cacheErrors > 0 && <Alert type="warning" message="部分断点读取或保存失败，下次可能需要重新检查这些批次。"/>}
+          {report.incomplete && coverage && <Button disabled={locked} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(report.branch_id,
+            {chapter: report.chapter, draftJobId: report.draft_job_id ? job.id : null, model})))}>继续检查未完成批次</Button>}
+          {repairs > 0 && <p>已按原文自动纠正 {repairs} 处模型的标注（段落归属或交接方向），引用均已核对存在。</p>}
+          {report.transitions?.length > 0 && <details><summary>有交接依据的持有变化</summary><ul>{report.transitions.map((event, index) => <li key={index}>{event.item}：{event.quote}</li>)}</ul></details>}
+          {report.findings.map(item => <div className="consistency-finding" key={item.id}>
+            <Space wrap><Tag color={item.certainty === 'conflict' ? 'orange' : 'default'}>{item.certainty === 'conflict' ? '疑似明确冲突' : '证据不足'}</Tag>
+              <strong>{{location: '人物位置', custody: '物品持有', knowledge: '知情范围'}[item.category]}</strong><span>{item.reason}</span></Space>
+            <CheckCitation label="目标章引用" offset={item.target_offset} quote={item.target_quote} onOpen={guard(() => openCheckCitation(item, true))}/>
+            <CheckCitation label={item.source_label} offset={item.evidence_offset} quote={item.evidence_quote} onOpen={guard(() => openCheckCitation(item, false))}/>
+            <Space className="check-decisions">
+              <Button type={checkDecisions[item.id] === 'confirmed' ? 'primary' : 'default'} onClick={() => setCheckDecisions(d => ({...d, [item.id]: 'confirmed'}))}>确认问题</Button>
+              <Button type={checkDecisions[item.id] === 'rejected' ? 'primary' : 'default'} onClick={() => setCheckDecisions(d => ({...d, [item.id]: 'rejected'}))}>驳回</Button>
+            </Space>
+          </div>)}
+          <Space wrap><Button disabled={!checkFeedback} onClick={() => copyOutput(checkFeedback)}>复制确认的问题</Button>
+            {revisionAvailable && <Button disabled={!checkFeedback} onClick={() => setRevisionFeedback(checkFeedback)}>带入草稿修订反馈</Button>}</Space>
+          <p>已保存章节本版仅检查、复制反馈，不覆盖正文。确认／驳回选择仅在当前面板保留。</p>
+        </section>}
         {revisionAvailable && <div className="draft-revision">
           <Input.TextArea aria-label="草稿修订反馈" placeholder="填写编辑反馈；仅修订此任务的未发布草稿，不覆盖已保存章节" showCount autoSize={{minRows: 2, maxRows: 4}} value={revisionFeedback} onChange={event => setRevisionFeedback(event.target.value)} disabled={submitting}/>
           <div className="draft-revision-actions">
@@ -489,6 +549,16 @@ function App() {
         {readerMode === 'original' ? chapter ? <><h1>{chapter.title}</h1><div className="prose">{chapterProse(chapter.text, chapter.title)}</div><Collapse className="details" items={[{key: 'memory', label: '累计记忆', children: <pre>{describe(chapter.memory) || '尚未理解本章'}</pre>}]}/></> : <div className="empty-text">{loading || book ? '加载章节…' : '导入 TXT / EPUB 或选择小说'}</div> : <Collapse ghost defaultActiveKey={(branch?.chapters || []).map((_, i) => String(i))} items={(branch?.chapters || []).map((c, i) => ({key: String(i), label: c.title, children: <div className="prose">{chapterProse(c.text, c.title)}</div>}))}/>}
       </article>{readerMode === 'original' && <footer className="reader-actions"><Button disabled={!chapter || locked} onClick={guard(() => beginJob(model => engine.startRead(book.id, {through: number, model})))}>理解至本章</Button><Button disabled={!book || locked} onClick={guard(() => beginJob(model => engine.startRead(book.id, {through: book.chapter_count, model})))}>理解全书</Button><Button disabled={!chapter} onClick={forkHere}>从本章后分叉</Button></footer>}</section><aside className={`if-pane ${mobilePane !== 'if' ? 'mobile-hidden' : ''}`}>{ifPane}</aside></main>
       <Drawer title="章节" placement="left" width={300} open={tocOpen} onClose={() => setTocOpen(false)}>{toc}</Drawer>
+      <Drawer rootClassName="check-citation-drawer" title={checkCitation?.title || '核对原文'} width="min(720px, 100vw)" open={!!checkCitation}
+        onClose={() => setCheckCitation(null)} afterOpenChange={open => {
+          if (open) {
+            citationMark.current?.focus({preventScroll: true});
+            citationMark.current?.scrollIntoView({block: 'center'});
+          }
+        }}>
+        {checkCitation && <div className="prose">{checkCitation.text.slice(0, checkCitation.offset)}<mark className="check-citation-mark" ref={citationMark}
+          tabIndex={-1}>{checkCitation.quote}</mark>{checkCitation.text.slice(checkCitation.offset + checkCitation.quote.length)}</div>}
+      </Drawer>
       <Drawer title="模型输出" placement="right" width="min(980px, 94vw)" open={outputOpen} onClose={() => setOutputOpen(false)} extra={<Space size={8}><Checkbox checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)}>自动滚动</Checkbox><Button disabled={!outputText} onClick={() => copyOutput(outputText)}>{copyState || '复制'}</Button></Space>}>
         <div className="job-output-bar"><span>{job?.stage || '模型输出'} · {outputText.length} 字{job?.reasoning_chars ? ` · 思考 ${job.reasoning_chars} 字` : ''}</span><span>{job?.model || ''}</span></div>
         <pre className="job-output job-output-full" ref={drawerOutputRef}>{outputText || '等待模型输出…'}</pre>

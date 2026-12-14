@@ -729,3 +729,5 @@ h1 { font-size: 29px; margin-bottom: 30px; padding-bottom: 20px; }
 .consistency-panel p, .consistency-report p { color: #70777b; margin: 8px 0; font-size: 12px; }
 .consistency-finding { margin: 14px 0; padding: 12px; border: 1px solid #e0dacd; border-radius: 6px; }
 .consistency-finding blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #2f6b5f; white-space: pre-wrap; overflow-wrap: anywhere; background: #f1eee7; }
+.check-decisions { display: flex; margin-top: 12px; }
+.check-citation-mark { background: #ffe497; color: #252a2e; border-radius: 2px; }

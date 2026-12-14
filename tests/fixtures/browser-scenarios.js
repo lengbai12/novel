@@ -35,13 +35,15 @@ async function scenarios() {
     calls.push({kind, body});
     if (kind === 'check') {
       const input=JSON.parse(body.messages.at(-1).content);
-      ok(input.passages.find(p => p.id === 'target')?.text.includes('旅人撑开蓝色雨伞'), '检查请求缺少目标句');
       const event = (passage, kind, actor, quote, to = '') => ({passage, kind, actor, quote, to,
         item:'蓝色雨伞', from:'', plural_hint:false});
-      return sse(JSON.stringify({events:[
-        event('original-1','give','旅人','旅人把蓝色雨伞交给守门人','守门人'),
-        event('target','use','旅人', '旅人撑开蓝色雨伞'),
-      ]}));
+      const evidence = '旅人把蓝色雨伞交给守门人';
+      const target = '旅人撑开蓝色雨伞';
+      return sse(JSON.stringify({events: input.passages.flatMap(p => {
+        if (p.text.includes(evidence)) return [event(p.id, 'give', '旅人', evidence, '守门人')];
+        if (p.text.includes(target)) return [event(p.id, 'use', '旅人', target)];
+        return [];
+      })}));
     }
     if (kind === 'outline') return sse(JSON.stringify({steps:['走向石阶', '询问屋主', '等待回应', '廊下等待']}));
     if (kind === 'summary') {
@@ -163,9 +165,9 @@ async function scenarios() {
     const checked=await terminal(engine,check.job_id);
     ok(checked.status==='done' && checked.check_report.findings.length===1,'独立检查未生成报告');
     ok(checked.check_report.findings[0].source_label.includes('原作第 1 章'),'证据未定位');
-    ok(calls.length===1 && calls[0].kind==='check','检查不应调用续写模型流程');
+    ok(calls.every(call => call.kind === 'check'), '检查不应调用续写模型流程');
     ok(JSON.stringify((await snapshot()).branch_chapters)===JSON.stringify(beforeCheck.branch_chapters),'检查修改了正文');
-    results.push('独立检查单次请求返回可定位引用，真实 IndexedDB 正文不变');
+    results.push('独立检查返回可定位引用，真实 IndexedDB 正文不变');
 
     await reset(); mode='archive-failure'; calls=[];
     const final = await engine.startContinue('existing', {model});

@@ -6,10 +6,11 @@ import {readFile, mkdtemp} from 'node:fs/promises';
 import {execFileSync, spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join, resolve} from 'node:path';
+import {tmpdir} from 'node:os';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chromePath = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const profile = await mkdtemp(join(process.env.TMPDIR || '/tmp', 'opencode', 'novel-integration-'));
+const profile = await mkdtemp(join(tmpdir(), 'novel-integration-'));
 const server = createServer(async (request, response) => {
   try {
     const pathname = new URL(request.url, 'http://localhost').pathname;
@@ -203,7 +204,12 @@ try {
   await evaluate(`(async()=>{
     const {exportData, importData} = await import('/src/store.js');
     const data = JSON.parse(await exportData());
-    data.chapters[0].text = '旅人将蓝伞交给守门人。' + '廊下吹过一阵微风。'.repeat(600);
+    data.chapters[0].text = '序章\\n\\n' + '廊下吹过一阵微风。'.repeat(600) + '\\n\\n旅人把蓝色雨伞交给守门人。';
+    data.chapters.push({...data.chapters[0], number: 2, text: '不应发送的分叉后原作：旅人取回蓝色雨伞。'});
+    const first = data.branch_chapters.find(chapter => chapter.branch_id === 'existing' && chapter.number === 1);
+    first.title = 'IF 第一章';
+    first.text = 'IF 第一章\\n\\n旅人撑开蓝色雨伞留在门廊。';
+    data.branch_chapters.push({...first, number: 2, title: 'IF 第二章', text: 'IF 第二章\\n\\n旅人撑开蓝色雨伞走向石阶。'});
     await importData(JSON.stringify(data));
     localStorage.setItem('qilu.book', 'synthetic');
     localStorage.setItem('qilu.branch', 'existing');
@@ -216,12 +222,19 @@ try {
       }
       if (String(url) !== 'https://old.synthetic.invalid/v1/chat/completions') throw Error('意外联网请求');
       const request = JSON.parse(options.body);
-      const target = JSON.parse(request.messages.at(-1).content).passages.some(part => part.id === 'target');
+      const {passages} = JSON.parse(request.messages.at(-1).content);
+      if (passages.some(part => part.text.includes('不应发送') || part.text.length > 2000)) throw Error('证据超出检索范围');
+      const target = passages.some(part => part.id === 'target');
       const calls = JSON.parse(sessionStorage.getItem('test-check-calls') || '[]');
       calls.push(target ? 'target' : 'history');
       sessionStorage.setItem('test-check-calls', JSON.stringify(calls));
-      if (target && calls.filter(call => call === 'target').length <= 2) return new Response('合成限流', {status:429});
-      return new Response('data: '+JSON.stringify({choices:[{delta:{content:'{"events":[]}'},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n');
+      if (!target && calls.filter(call => call === 'history').length <= 2) return new Response('合成限流', {status:429});
+      const events = passages.flatMap(p => {
+        const give = p.id.startsWith('original-');
+        const quote = give ? '旅人把蓝色雨伞交给守门人' : '旅人撑开蓝色雨伞';
+        return p.text.includes(quote) ? [{passage:p.id, kind:give?'give':'use', item:'蓝色雨伞', actor:'旅人', to:give?'守门人':'', from:'', quote, plural_hint:false}] : [];
+      });
+      return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({events})},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n');
     };
   `});
   await navigate('Page.reload');
@@ -244,22 +257,63 @@ try {
       });
     })()`);
   }
+  async function selectCheckChapter(number) {
+    await evaluate(`(async()=>{
+      const waitFor = async fn => {
+        for (let i=0; i<200; i+=1) { const value=fn(); if (value) return value; await new Promise(resolve=>setTimeout(resolve,25)); }
+        throw Error('等待章节选项超时');
+      };
+      const input=await waitFor(()=>document.querySelector('input[aria-label="检查 IF 章节"]'));
+      input.closest('.ant-select').querySelector('.ant-select-selector').dispatchEvent(new MouseEvent('mousedown', {bubbles:true,button:0}));
+      const option=await waitFor(()=>[...document.querySelectorAll('.ant-select-item-option')].find(el=>el.textContent.startsWith('IF '+${number}+' · ')));
+      option.click();
+    })()`);
+  }
+  await selectCheckChapter(1);
   const interrupted = await clickAndReadCheck('检查所选章节', 0);
   const {checked,total} = interrupted.report.coverage;
   assert.ok(checked > 0);
   assert.equal(checked, total - 1);
   assert.match(interrupted.text, /HTTP 429/);
   const retried = await clickAndReadCheck('继续检查未完成批次', checked);
-  assert.deepEqual(retried.calls.slice(interrupted.calls.length), ['target']);
+  assert.deepEqual(retried.calls.slice(interrupted.calls.length), ['history']);
   assert.equal(retried.report.incomplete, true);
   await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='关闭').click()`);
   assert.equal(await evaluate(`sessionStorage.getItem('qilu.job-recovery')`), null);
   await navigate('Page.reload');
+  await selectCheckChapter(1);
   const resumed = await clickAndReadCheck('检查所选章节', checked);
-  assert.deepEqual(resumed.calls.slice(retried.calls.length), ['target']);
+  assert.deepEqual(resumed.calls.slice(retried.calls.length), ['history']);
   assert.equal(resumed.report.incomplete, false);
   assert.equal(resumed.report.coverage.checked, total);
   console.log('PASS 通过实际按钮续查，以及关闭面板、刷新后重新检查：均只请求缺失批次');
+  const citations = await evaluate(`(async()=>{
+    const waitFor = async predicate => {
+      for (let i=0;i<200;i++){const value=predicate();if(value)return value;await new Promise(resolve=>setTimeout(resolve,25));}
+      throw Error('引用未高亮，或原文面板未关闭');
+    };
+    const root = '.check-citation-drawer.ant-drawer-open';
+    const buttons = [...document.querySelectorAll('.consistency-finding button')];
+    const texts=[];
+    for (const button of buttons.filter(button=>button.textContent.startsWith('查看'))) {
+      button.click();
+      const mark=await waitFor(()=>document.querySelector(root+' .check-citation-mark:focus'));
+      const heading=document.querySelector(root+' .ant-drawer-title');
+      texts.push({text:mark.textContent, heading:heading.textContent});
+      document.querySelector(root+' .ant-drawer-close').click();
+      await waitFor(()=>!document.querySelector(root+' .check-citation-mark'));
+    }
+    return texts;
+  })()`);
+  assert.deepEqual(citations[0], {text: '旅人撑开蓝色雨伞', heading: 'IF 第一章'});
+  assert.equal(citations[1].text, '旅人把蓝色雨伞交给守门人');
+  assert.equal(citations[1].heading, '第一章 雨后');
+  await selectCheckChapter(2);
+  const next = await clickAndReadCheck('检查所选章节', 1);
+  assert.deepEqual(next.calls.slice(resumed.calls.length), ['target', 'history']);
+  assert.equal(next.report.chapter, 2);
+  assert.equal(next.report.findings.length, 0);
+  console.log('PASS 两端引文打开正确正文并高亮，检查下一章复用前文抽取且不发送分叉后原作');
   assert.deepEqual(exceptions, []);
   console.log('PASS 真实失败任务草稿经页面刷新恢复、关闭清除，无 JS 异常');
 } finally {

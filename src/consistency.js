@@ -27,8 +27,10 @@ export function checkSources(original, previous, fork, chapter, text) {
     throw new Error('检查需要有效的分叉章、IF 章号和完整正文。');
   }
   return [
-    ...original.filter(row => row.number <= fork).map(row => ({id: `original-${row.number}`, label: `原作第 ${row.number} 章 · ${row.title}`, text: row.text})),
-    ...previous.filter(row => row.number < chapter).map(row => ({id: `if-${row.number}`, label: `IF 第 ${row.number} 章 · ${row.title}`, text: row.text})),
+    ...original.filter(row => row.number <= fork).sort((a, b) => a.number - b.number)
+      .map(row => ({id: `original-${row.number}`, label: `原作第 ${row.number} 章 · ${row.title}`, text: row.text})),
+    ...previous.filter(row => row.number < chapter).sort((a, b) => a.number - b.number)
+      .map(row => ({id: `if-${row.number}`, label: `IF 第 ${row.number} 章 · ${row.title}`, text: row.text})),
     {id: 'target', label: `待检查 IF 第 ${chapter} 章`, text},
   ];
 }

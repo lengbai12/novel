@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {checkCustodySources} from '../src/custody-check.js';
 
 const prior = '旅人把蓝伞交给守门人';
-const retained = '守门人始终握着唯一的蓝伞';
+const retained = '守门人始终把唯一的蓝伞锁在柜里';
 const simultaneous = '同一时刻，旅人撑开同一把蓝伞';
 const event = (kind, quote, fields = {}) => ({passage: 'target', kind, quote, item: '蓝伞',
   actor: '旅人', to: '', from: '', plural_hint: false, ...fields});
@@ -142,8 +142,8 @@ test('事后补叙的归还排在同段其他事件之前，同一句里的“�
 });
 
 test('“同时”也算同时标记，但中间夹着其他叙述就不升级', () => {
-  const held = '讲解员一直守着唯一的铜像';
-  const used = '摄影师在门外抚摸着同一尊铜像';
+  const held = '讲解员手中的匣子里一直锁着唯一的铜像';
+  const used = '摄影师在门外拿着同一尊铜像';
   const events = [{passage: 'target', kind: 'holds', item: '铜像', actor: '讲解员', to: '', from: '', plural_hint: false, quote: held},
     {passage: 'target', kind: 'use', item: '铜像', actor: '摄影师', to: '', from: '', plural_hint: false, quote: used}];
   const run = text => checkCustodySources({events}, [{id: 'target', label: '待查', text}]);
