@@ -222,7 +222,13 @@ try {
       }
       if (String(url) !== 'https://old.synthetic.invalid/v1/chat/completions') throw Error('意外联网请求');
       const request = JSON.parse(options.body);
-      const {passages} = JSON.parse(request.messages.at(-1).content);
+      const {passages,pairs,related} = JSON.parse(request.messages.at(-1).content);
+      if (pairs) {
+        if (related.some(s=>s.text.includes('不应发送') || s.text.length>2000)) throw Error('复核范围错误');
+        const findings = [{id:pairs[0].id, verdict:'uncertain', identity_match:true, time_overlap:false,
+          source_id:'original-1', evidence_quote:'旅人把蓝色雨伞交给守门人', reason:'合成复核：时点不明'}];
+        return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({findings})},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n');
+      }
       if (passages.some(part => part.text.includes('不应发送') || part.text.length > 2000)) throw Error('证据超出检索范围');
       const target = passages.some(part => part.id === 'target');
       const calls = JSON.parse(sessionStorage.getItem('test-check-calls') || '[]');
@@ -314,6 +320,17 @@ try {
   assert.equal(next.report.chapter, 2);
   assert.equal(next.report.findings.length, 0);
   console.log('PASS 两端引文打开正确正文并高亮，检查下一章复用前文抽取且不发送分叉后原作');
+  await evaluate(`(async()=>{
+    const {exportData,importData}=await import('/src/store.js');
+    const data=JSON.parse(await exportData());
+    data.branch_chapters.find(c=>c.branch_id==='existing'&&c.number===1).text='旅人在院里等待。';
+    await importData(JSON.stringify(data));
+  })()`);
+  const distant=await clickAndReadCheck('检查所选章节',2);
+  assert.equal(distant.report.findings[0].reviewed,true);
+  assert.match(distant.text,/合成复核：时点不明/);
+  assert.match(distant.text,/D3/);
+  console.log('PASS 非相邻候选复用抽取后复核，界面显示距离与复核原因');
   assert.deepEqual(exceptions, []);
   console.log('PASS 真实失败任务草稿经页面刷新恢复、关闭清除，无 JS 异常');
 } finally {

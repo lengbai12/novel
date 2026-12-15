@@ -520,14 +520,23 @@ function App() {
           {report.incomplete && coverage && <Button disabled={locked} onClick={guard(() => beginJob(model => engine.startConsistencyCheck(report.branch_id,
             {chapter: report.chapter, draftJobId: report.draft_job_id ? job.id : null, model})))}>继续检查未完成批次</Button>}
           {repairs > 0 && <p>已按原文自动纠正 {repairs} 处模型的标注（段落归属或交接方向），引用均已核对存在。</p>}
+          {report.search_note && <Alert type="info" message={report.search_note}/>}
+          {report.review_note && <Alert type="warning" message={report.review_note}/>}
+          {report.explained?.length > 0 && <details><summary>复核后解释为合理变化的远距线索</summary>{report.explained.map(item => <div key={item.id}>
+            <p>{item.reason}</p>
+            <CheckCitation label="目标章引用" offset={item.target_offset} quote={item.target_quote} onOpen={guard(() => openCheckCitation(item, true))}/>
+            <CheckCitation label={item.source_label} offset={item.evidence_offset} quote={item.evidence_quote} onOpen={guard(() => openCheckCitation(item, false))}/>
+          </div>)}</details>}
           {report.transitions?.length > 0 && <details><summary>有交接依据的持有变化</summary><ul>{report.transitions.map((event, index) => <li key={index}>{event.item}：{event.quote}</li>)}</ul></details>}
           {report.findings.map(item => <div className="consistency-finding" key={item.id}>
             <Space wrap><Tag color={item.certainty === 'conflict' ? 'orange' : 'default'}>{item.certainty === 'conflict' ? '疑似明确冲突' : '证据不足'}</Tag>
               <strong>{{location: '人物位置', custody: '物品持有', knowledge: '知情范围'}[item.category]}</strong><span>{item.reason}</span></Space>
+            {item.distance_layer && <p>{item.distance_layer} · {{D0:'同段', D1:'同章跨段', D2:'相邻章', D3:'远距候选'}[item.distance_layer]} · {item.reviewed ? '模型已复核' : '规则初筛'}{item.evidence_span > 0 && ` · 当前引文相隔 ${item.evidence_span} 章`}</p>}
             {item.uncertainty_kind && <p className="check-finding-hint">{{
+              review_uncertain: '复核后仍缺少充分证据',
               time_gap: '待核对：时间间隔',
               identity: '待核对：对象指代',
-              evidence_distance: `待核对：跨章证据 · 相隔 ${item.evidence_span} 章`,
+              evidence_distance: '远距线索尚待复核',
               retrieval_evidence: '待核对：找回或代取',
               proof_conditions: '待核对：时点与状态证明',
             }[item.uncertainty_kind]}</p>}

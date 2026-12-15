@@ -174,13 +174,16 @@ function locateEvents(raw, sources) {
   if (!Array.isArray(raw?.events)) throw new Error('检查未完成：模型未返回有效的事件列表。');
   const byId = new Map(sources.map(source => [source.id, source]));
   const {events, dropped, repaired} = cleanEvents(raw.events, sources);
-  const incomplete = Object.values(dropped).some(Boolean) || events.some(event => {
+  if (dropped.quote_not_found || dropped.unknown_passage) return {invalid: '事件引用无法定位'};
+  if (dropped.bad_kind || dropped.missing_field || raw.events.some(event => !event || typeof event.plural_hint !== 'boolean'
+    || !['item', 'actor', 'to', 'from', 'quote'].every(key => typeof event[key] === 'string'))) {
+    return {invalid: '事件结构无效'};
+  }
+  if (events.some(event => {
     const text = byId.get(event.passage).text;
     const offset = text.indexOf(event.quote);
     return text.indexOf(event.quote, offset + 1) >= 0;
-  }) || raw.events.some(event => !event || typeof event.plural_hint !== 'boolean'
-    || !['item', 'actor', 'to', 'from', 'quote'].every(key => typeof event[key] === 'string'));
-  if (incomplete) return null;
+  })) return {invalid: '事件引用位置不唯一'};
   return {repaired, events: events.map(event => {
     const statedSerial = serialPrefix.exec(event.item)?.[1].normalize('NFKC');
     event.item = baseItem(event.item) || event.item;
@@ -193,7 +196,7 @@ function locateEvents(raw, sources) {
 
 export function checkCustodySources(raw, sources) {
   const located = locateEvents(raw, sources);
-  return located ? {...judgeEvents(located.events, sources), repaired: located.repaired}
+  return !located.invalid ? {...judgeEvents(located.events, sources), repaired: located.repaired}
     : {findings: [], transitions: [], incomplete: true};
 }
 
@@ -210,7 +213,7 @@ export function explainCustodyUncertainty(previous, event, adjacent, span) {
     || previous.origin?.plural_hint) {
     return {kind: 'identity', reason: '指代、物品是否为同一件或持有者身份尚不明确；请先确认两端指向。'};
   }
-  if (!adjacent) {
+  if (!adjacent && span > 1) {
     return {kind: 'evidence_distance',
       reason: `两处证据相隔 ${span} 章，超出局部互斥检查范围。已保留这组远距线索供复核，不能直接判为矛盾。`};
   }
@@ -260,16 +263,20 @@ function judgeEvents(events, sources, {textOrder = false} = {}) {
       const conflict = !previous.afterGap && event.actor !== '?' && previous.holder && previous.holder !== '?'
         && !previous.plural_hint && !previous.origin?.plural_hint && !event.plural_hint
         && explicitlyIncompatible(previous, event, evidence, source, adjacent);
-      const uncertainty = conflict ? {}
-        : explainCustodyUncertainty(previous, event, adjacent, rank.get(event.passage) - rank.get(previous.passage));
       const basis = !conflict && previous.origin ? previous.origin : previous;
       const citation = byId.get(basis.passage);
+      const span = rank.get(event.passage) - rank.get(basis.passage);
+      const uncertainty = conflict ? {} : explainCustodyUncertainty(previous, event, span === 1, span);
       const evidenceOffset = conflict?.evidenceStart ?? basis.offset;
       const evidenceEnd = conflict?.evidenceEnd ?? basis.offset + basis.quote.length;
       const targetOffset = conflict?.targetOffset ?? event.offset;
       findings.push({id: findings.length + 1, category: 'custody', certainty: conflict ? 'conflict' : 'uncertain',
-        ...(conflict ? {} : {uncertainty_kind: uncertainty.kind,
-          evidence_span: rank.get(event.passage) - rank.get(previous.passage)}),
+        item: event.item, evidence_span: span,
+        identity_hint: event.actor !== '?' && previous.holder !== '?' && previous.holder !== null
+          ? inscription(event.name ?? event.item, event.quote) : undefined,
+        distance_layer: span > 1 ? 'D3' : span === 1 ? 'D2'
+          : /[\r\n]/u.test(source.text.slice(evidenceOffset, targetOffset)) ? 'D1' : 'D0',
+        ...(conflict ? {} : {uncertainty_kind: uncertainty.kind}),
         source_id: basis.passage, source_label: citation.label,
         evidence_quote: citation.text.slice(evidenceOffset, evidenceEnd),
         evidence_offset: evidenceOffset,
@@ -327,7 +334,10 @@ async function collectBatches(batches, {extract, check, progress, checkpoint}) {
     if (checkpoint) {
       try {
         const saved = await checkpoint.load(index, batch);
-        if (saved) located = locateEvents(saved, batch);
+        if (saved) {
+          const cached = locateEvents(saved, batch);
+          if (!cached.invalid) located = cached;
+        }
       } catch { cacheErrors += 1; }
     }
     check();
@@ -338,7 +348,7 @@ async function collectBatches(batches, {extract, check, progress, checkpoint}) {
         const raw = await extract(batch);
         check();
         located = locateEvents(raw, batch);
-        if (!located) throw new Error('事件引用无法可靠定位。');
+        if (located.invalid) throw new Error(located.invalid);
         if (checkpoint) {
           try { await checkpoint.save(index, raw, batch); }
           catch { cacheErrors += 1; }
@@ -358,7 +368,7 @@ async function collectBatches(batches, {extract, check, progress, checkpoint}) {
         : error?.name === 'TimeoutError' ? '单批请求超时'
           : error?.name === 'AbortError' ? '请求被中止'
             : error instanceof SyntaxError ? '响应不是有效 JSON'
-              : /无法可靠定位/.test(message) ? '事件引用无法定位'
+              : ['事件引用无法定位', '事件引用位置不唯一', '事件结构无效'].includes(message) ? message
                 : /事件/.test(message) ? '事件格式或引用无法校验'
                   : /token 上限/.test(message) ? '模型输出达到长度上限'
                     : /未正常结束/.test(message) ? '响应提前中断'
@@ -380,7 +390,7 @@ export async function checkCustodyBatches(sources, batches, options) {
 
 const nonCurrent = /如果|假如|若是|梦见|梦里|梦中|以为|据说|仿佛|想象|计划|打算|并未|没有|不再|从未|回忆|想起|(?<!不)记得|曾经|当年|早已|早就|(?:先前|此前|之前)(?:已|曾)/u;
 const sentences = /[^。！？!?\r\n]+[。！？!?]*|[。！？!?]+/gu;
-const aliasLinks = /[“「『"]([\p{L}\p{N}]{1,20})[”」』"][ \t]*[（(]?[ \t]*(?:又称|也叫|别名(?:是|为)?)[ \t]*[“「『"]([\p{L}\p{N}]{1,20})[”」』"]/gu;
+const aliasLinks = /[“「『"]([\p{L}\p{N}]{1,20})[”」』"][ \t]*[（(]?[ \t]*(?:又称|也叫|简称|别名(?:是|为)?)[ \t]*[“「『"]([\p{L}\p{N}]{1,20})[”」』"]/gu;
 
 function nonCurrentContext(text, event) {
   const {start, end} = sentenceBounds(text, event);
@@ -407,6 +417,13 @@ function historyAliases(history, check) {
     }
   }
   return {groups, canonical};
+}
+
+// 仅扩展查询，不按同类名称推断是同一件实物。
+function inscription(name, quote) {
+  const match = /^(?:刻有|刻着|印有|印着)?([\p{Script=Han}A-Za-z0-9]{1,4}字)(?:的)?([\p{Script=Han}]{1,8})$/u.exec(name);
+  if (!match || !quote.includes(match[1]) || !quote.includes(match[2])) return undefined;
+  return {mark: match[1], noun: match[2]};
 }
 
 function matchingSpans(source, terms) {
@@ -449,19 +466,37 @@ export async function searchCustodySources(sources, budget, options) {
   });
   const roots = new Set(targetEvents.filter(event => event.kind !== 'gap').map(event => event.item));
   const historyBatches = [];
+  const reviewSources = [];
   let historyMatched = 0;
   const {groups, canonical} = historyAliases(roots.size && !targetResult.coverage.failed.length ? history : [], options.check);
   const canonicalRoots = new Set([...roots].map(canonical));
   const terms = new Set(canonicalRoots);
   for (const [name, root] of groups) if (canonicalRoots.has(root)) terms.add(name);
   if (terms.size && !targetResult.coverage.failed.length) {
-    const names = [...terms];
+    // “叫它…”只扩展检索，不据此强行合并物品身份。
+    const queryTerms = new Set(terms);
+    for (const event of targetEvents) {
+      const hint = inscription(event.item, event.quote);
+      if (!hint) continue;
+      queryTerms.add(hint.mark + hint.noun);
+      queryTerms.add(`${hint.mark}的${hint.noun}`);
+    }
+    for (const source of history) {
+      options.check();
+      for (const match of source.text.matchAll(/[^。！？\n]{1,80}?(?:叫它|称它为|把它叫作)[“「]?([\p{L}\p{N}]{2,8})[”」]?(?=[。！？；\n]|$)/gu)) {
+        const named = [...terms].filter(term => match[0].includes(term));
+        if (named.length === 1 && !nonCurrent.test(match[0])) queryTerms.add(match[1]);
+      }
+    }
+    const names = [...queryTerms];
     for (const source of history) {
       options.check();
       const spans = matchingSpans(source, names);
       // 每章单独分批，相同选段可在检查另一目标章时复用，不受其他章是否命中影响。
       if (!spans.length) continue;
       historyMatched += 1;
+      // 复核只拿本次检索已命中的片段，扩展上下文但不重新扩大全文范围。
+      reviewSources.push(...spans.map(span => ({id: source.id, offset: span.offset, text: span.text})));
       for (const batch of batchCustodySources(spans, budget)) historyBatches.push(batch);
     }
   }
@@ -486,5 +521,8 @@ export async function searchCustodySources(sources, budget, options) {
     event.item = canonical(event.item);
   }
   events.sort((a, b) => rank.get(a.passage) - rank.get(b.passage) || a.offset - b.offset);
-  return {...judgeEvents(events, sources, {textOrder: true}), coverage, repaired};
+  const search_note = !roots.size ? '目标章未提取到可回查的具名物品。'
+    : !historyMatched ? '前文未命中物品名称或明确别名，无法核实此前状态。'
+      : !events.some(e => e.passage !== 'target' && e.kind !== 'gap') ? '命中了前文，但未提取到可用的相关物品事件。' : '';
+  return {...judgeEvents(events, sources, {textOrder: true}), coverage, repaired, search_note, review_sources: reviewSources};
 }

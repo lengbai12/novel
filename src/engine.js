@@ -12,6 +12,7 @@ import {jobOwnsBranch} from './jobs.js';
 import {saveJob, loadJob, clearJob} from './job-recovery.js';
 import {checkSources} from './consistency.js';
 import {searchCustodySources, custodyPrompt, CUSTODY_SYSTEM, EXTRACT_SCHEMA} from './custody-check.js';
+import {reviewDistantCandidates} from './custody-review.js';
 
 const MAX_CONCURRENCY = 1;
 const WORKING_TOKENS = 100000;
@@ -677,7 +678,8 @@ export async function startConsistencyCheck(branchId, {chapter, draftJobId = nul
   return submit({config, branchId, work: async ctx => {
     ctx.update({stage: `独立检查 IF 第${chapter}章`, result: {book_id: branch.book_id, branch_id: branchId}});
     if (draftJobId) ctx.update({draft: text, draft_chapter: chapter});
-    const {findings: custodyFindings, incomplete, transitions, coverage, repaired} = await searchCustodySources(sources, budget, {
+    const {findings: custodyFindings, incomplete, transitions, coverage, repaired,
+      review_sources: custodyReviewSources, search_note} = await searchCustodySources(sources, budget, {
       check: ctx.check,
       checkpoint: {
         async load(_index, batch) {
@@ -702,12 +704,15 @@ export async function startConsistencyCheck(branchId, {chapter, draftJobId = nul
         return JSON.parse(content);
       },
     });
-    const findings = [...custodyFindings, ...checkExplicitLocations(sources)]
+    const reviewed = await reviewDistantCandidates(ctx,
+      {findings: custodyFindings, incomplete, review_sources: custodyReviewSources}, sources);
+    const findings = [...reviewed.findings, ...checkExplicitLocations(sources)]
       .map((finding, index) => ({...finding, id: index + 1}));
     const preview = incomplete ? '检查未完成：部分批次未通过校验或请求失败。'
       : findings.length ? `发现 ${findings.length} 条待复核问题。` : '本次未找到待复核问题，不代表全文无矛盾。';
     ctx.update({check_report: {branch_id: branchId, chapter, draft_job_id: draftJobId,
-      findings, incomplete, transitions, coverage, repaired, checked_at: timestamp(), model: config.model,
+      findings, incomplete, transitions, explained: reviewed.explained, review_note: reviewed.review_note,
+      search_note, coverage, repaired, checked_at: timestamp(), model: config.model,
       source_count: sources.length, scope: `物品持有检索与人物位置初筛 · 原作第1—${branch.fork_chapter}章、此前 IF 正文及目标章内部`}, preview});
     return {book_id: branch.book_id, branch_id: branchId};
   }});

@@ -235,6 +235,7 @@ export async function streamCompletion({config, messages, maxTokens, temperature
     };
   } catch (error) {
     if (signal.aborted || error instanceof ModelError) throw error;
+    if (idle.signal.aborted) throw new DOMException('模型响应空闲超时', 'TimeoutError');
     throw new ModelError(`无法调用模型 API：${error}`);
   } finally {
     clearTimeout(timer);
