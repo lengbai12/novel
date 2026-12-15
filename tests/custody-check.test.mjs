@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkCustodySources} from '../src/custody-check.js';
+import {checkCustodySources, explainCustodyUncertainty} from '../src/custody-check.js';
 
 const prior = '旅人把蓝伞交给守门人';
 const retained = '守门人始终把唯一的蓝伞锁在柜里';
@@ -83,7 +83,7 @@ test('长文本按预算拆批，无损重组且跨批证据仍定位到原章',
   });
   assert.equal(partial.incomplete, true);
   assert.deepEqual(partial.findings, []);
-  assert.deepEqual(partial.coverage.failed, [{batch: 1, sources: ['target'], reason: '批次执行失败'}]);
+  assert.deepEqual(partial.coverage.failed, [{batch: 1, sources: ['target'], reason: '批次执行失败（Error）'}]);
 });
 
 
@@ -139,6 +139,28 @@ test('事后补叙的归还排在同段其他事件之前，同一句里的“�
   const noMarker = events.map(e => (e.kind === 'give' && e.passage === 'target'
     ? {...e, quote: '他把那张发票退还给采购员'} : e));
   assert.equal(checkCustodySources({events: noMarker}, plain).findings[0].certainty, 'uncertain');
+});
+
+test('证据不足会区分时间间隔、身份不明、远距线索与证明条件', () => {
+  assert.equal(explainCustodyUncertainty({afterGap: true}, event('use', simultaneous), true, 2).kind, 'time_gap');
+  assert.equal(explainCustodyUncertainty({afterGap: false, holder: '?'}, event('use', simultaneous), true, 2).kind, 'identity');
+  assert.equal(explainCustodyUncertainty({afterGap: false, holder: '守门人'}, event('use', simultaneous), false, 9).kind, 'evidence_distance');
+  assert.equal(explainCustodyUncertainty({afterGap: false, holder: '守门人'}, event('use', simultaneous), false, 9).evidence_span, undefined);
+  assert.equal(explainCustodyUncertainty({afterGap: false, holder: null}, event('use', simultaneous), true, 1).kind, 'retrieval_evidence');
+  assert.equal(explainCustodyUncertainty({afterGap: false, holder: '守门人'}, event('use', simultaneous), true, 1).kind, 'proof_conditions');
+});
+
+test('远距候选保留相隔章数，不改变其待复核标签', () => {
+  const {findings} = checkCustodySources({events: [give, event('use', simultaneous)]}, [
+    {id: 'original-1', label: '第 1 章', text: `${prior}。`},
+    {id: 'original-2', label: '第 2 章', text: '无人再提起蓝伞。'},
+    {id: 'original-3', label: '第 3 章', text: '守门人始终没有取回。'},
+    {id: 'target', label: '待检查章', text: simultaneous},
+  ]);
+  assert.equal(findings[0].certainty, 'uncertain');
+  assert.equal(findings[0].uncertainty_kind, 'evidence_distance');
+  assert.equal(findings[0].evidence_span, 3);
+  assert.match(findings[0].reason, /相隔 3 章/);
 });
 
 test('“同时”也算同时标记，但中间夹着其他叙述就不升级', () => {

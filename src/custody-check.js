@@ -197,6 +197,27 @@ export function checkCustodySources(raw, sources) {
     : {findings: [], transitions: [], incomplete: true};
 }
 
+// 给“证据不足”的候选附上可复核的原因。它不放宽任何冲突准入条件。
+// 用这条原因指导下一步查证，而不是把它当成额外的一项判决。
+export function explainCustodyUncertainty(previous, event, adjacent, span) {
+  if (previous.afterGap) {
+    return {kind: 'time_gap', reason: '此前与当前状态之间有时间间隔，期间是否发生交接尚不清楚；请核对相关段落。'};
+  }
+  if (previous.holder === null) {
+    return {kind: 'retrieval_evidence', reason: '此前记录物品已丢失或离开原持有者，当前又出现；请核对是否写明找回或代取。'};
+  }
+  if (previous.holder === '?' || event.actor === '?' || previous.plural_hint || event.plural_hint
+    || previous.origin?.plural_hint) {
+    return {kind: 'identity', reason: '指代、物品是否为同一件或持有者身份尚不明确；请先确认两端指向。'};
+  }
+  if (!adjacent) {
+    return {kind: 'evidence_distance',
+      reason: `两处证据相隔 ${span} 章，超出局部互斥检查范围。已保留这组远距线索供复核，不能直接判为矛盾。`};
+  }
+  return {kind: 'proof_conditions',
+    reason: '已找到相关证据，但时点重叠、持续持有、物品同一性或互斥动作等证明条件未满足；这不是对全文的排除。'};
+}
+
 function judgeEvents(events, sources, {textOrder = false} = {}) {
   const byId = new Map(sources.map(source => [source.id, source]));
   const rank = new Map(sources.map((source, index) => [source.id, index]));
@@ -239,19 +260,23 @@ function judgeEvents(events, sources, {textOrder = false} = {}) {
       const conflict = !previous.afterGap && event.actor !== '?' && previous.holder && previous.holder !== '?'
         && !previous.plural_hint && !previous.origin?.plural_hint && !event.plural_hint
         && explicitlyIncompatible(previous, event, evidence, source, adjacent);
+      const uncertainty = conflict ? {}
+        : explainCustodyUncertainty(previous, event, adjacent, rank.get(event.passage) - rank.get(previous.passage));
       const basis = !conflict && previous.origin ? previous.origin : previous;
       const citation = byId.get(basis.passage);
       const evidenceOffset = conflict?.evidenceStart ?? basis.offset;
       const evidenceEnd = conflict?.evidenceEnd ?? basis.offset + basis.quote.length;
       const targetOffset = conflict?.targetOffset ?? event.offset;
       findings.push({id: findings.length + 1, category: 'custody', certainty: conflict ? 'conflict' : 'uncertain',
+        ...(conflict ? {} : {uncertainty_kind: uncertainty.kind,
+          evidence_span: rank.get(event.passage) - rank.get(previous.passage)}),
         source_id: basis.passage, source_label: citation.label,
         evidence_quote: citation.text.slice(evidenceOffset, evidenceEnd),
         evidence_offset: evidenceOffset,
         target_quote: targetOffset === event.offset ? event.quote : source.text.slice(targetOffset, event.offset + event.quote.length),
         target_offset: targetOffset,
         reason: conflict ? `正文把同一件「${event.item}」在重叠时间内写成互斥状态：仍由${previous.holder}控制，却已被${event.actor}实际取用。`
-          : `「${event.item}」的持有记录与此处不同；请核对指代、时间或交接，现有依据不足以确定矛盾。`});
+          : `「${event.item}」的持有记录与此处不同。${uncertainty.reason}`});
     }
     const origin = previous?.holder === event.actor && !previous.afterGap && !event.plural_hint ? previous.origin : undefined;
     if (key !== null) bucket.set(key, {...event, holder: event.actor, origin});
@@ -330,11 +355,15 @@ async function collectBatches(batches, {extract, check, progress, checkpoint}) {
       const message = error?.message ?? '';
       const http = /^模型 API 返回 (\d{3})/.exec(message);
       const reason = http ? `接口 HTTP ${http[1]}`
-        : error instanceof SyntaxError ? '响应不是有效 JSON'
-          : /事件/.test(message) ? '事件格式或引用无法校验'
-            : /token 上限/.test(message) ? '模型输出达到长度上限'
-              : /未正常结束/.test(message) ? '响应提前中断'
-                : /无法调用模型 API/.test(message) ? '网络或模型连接失败' : '批次执行失败';
+        : error?.name === 'TimeoutError' ? '单批请求超时'
+          : error?.name === 'AbortError' ? '请求被中止'
+            : error instanceof SyntaxError ? '响应不是有效 JSON'
+              : /无法可靠定位/.test(message) ? '事件引用无法定位'
+                : /事件/.test(message) ? '事件格式或引用无法校验'
+                  : /token 上限/.test(message) ? '模型输出达到长度上限'
+                    : /未正常结束/.test(message) ? '响应提前中断'
+                      : /无法调用模型 API/.test(message) ? '网络或模型连接失败'
+                        : `批次执行失败（${error?.name || '未知错误类型'}）`;
       failed.push({batch: index + 1, sources: [...new Set(batch.map(part => part.sourceId))], reason});
     }
     progress(index + 1, batches.length);

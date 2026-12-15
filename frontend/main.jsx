@@ -524,6 +524,13 @@ function App() {
           {report.findings.map(item => <div className="consistency-finding" key={item.id}>
             <Space wrap><Tag color={item.certainty === 'conflict' ? 'orange' : 'default'}>{item.certainty === 'conflict' ? '疑似明确冲突' : '证据不足'}</Tag>
               <strong>{{location: '人物位置', custody: '物品持有', knowledge: '知情范围'}[item.category]}</strong><span>{item.reason}</span></Space>
+            {item.uncertainty_kind && <p className="check-finding-hint">{{
+              time_gap: '待核对：时间间隔',
+              identity: '待核对：对象指代',
+              evidence_distance: `待核对：跨章证据 · 相隔 ${item.evidence_span} 章`,
+              retrieval_evidence: '待核对：找回或代取',
+              proof_conditions: '待核对：时点与状态证明',
+            }[item.uncertainty_kind]}</p>}
             <CheckCitation label="目标章引用" offset={item.target_offset} quote={item.target_quote} onOpen={guard(() => openCheckCitation(item, true))}/>
             <CheckCitation label={item.source_label} offset={item.evidence_offset} quote={item.evidence_quote} onOpen={guard(() => openCheckCitation(item, false))}/>
             <Space className="check-decisions">
