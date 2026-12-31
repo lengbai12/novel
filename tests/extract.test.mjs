@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {applyRules} from '../eval/rules.mjs';
 import {buildAliasMap, cleanEvents, extractCase, orderByText, goldEvents, matchEvents, normalizeName, summarizeExtraction, toRuleCase} from '../eval/extract.mjs';
+import {splitSentenceSpans} from '../src/custody-events.js';
 
 const cases = JSON.parse(readFileSync(new URL('../eval/cases/custody.json', import.meta.url), 'utf8'));
 const byId = id => cases.find(c => c.id === id);
@@ -32,6 +33,32 @@ test('清洗事件：引用必须逐字出现在所属段落，坏条目被丢�
   ], passages);
   assert.equal(events.length, 2);
   assert.deepEqual(dropped, {unknown_passage: 1, bad_kind: 1, quote_not_found: 1, missing_field: 1});
+});
+
+test('事件用 passage + sentence 报告位置，同一段内的重复引文可区分', () => {
+  const passages = [{id: 'a', text: '甲举起蓝伞。后来，甲举起蓝伞。'}];
+  const base = {passage: 'a', kind: 'use', item: '蓝伞', actor: '甲', to: '', from: '', quote: '甲举起蓝伞', plural_hint: false};
+  const {events, dropped} = cleanEvents([{...base, sentence: 0}, {...base, sentence: 1}], passages);
+  assert.equal(events.length, 2);
+  assert.equal(dropped.quote_not_found, 0);
+  assert.notEqual(events[0].offset, events[1].offset);
+  assert.ok(events[0].offset < events[1].offset);
+});
+
+test('句子切分保留引号边界且不产生空白句，错误 sentence 或跨句引用被严格拒绝', () => {
+  const spans = splitSentenceSpans('\n他走了。"等等。"她说。');
+  assert.ok(spans.every(span => span.text.trim()));
+  assert.equal(spans[0].text, '他走了。');
+  assert.match(spans[1].text, /^"/);
+  const passages = [{id: 'a', text: '甲举起蓝伞。后来，甲举起蓝伞。'}];
+  const base = {passage: 'a', kind: 'use', item: '蓝伞', actor: '甲', to: '', from: '', quote: '甲举起蓝伞', plural_hint: false};
+  const {events, dropped} = cleanEvents([
+    {...base, sentence: 0, quote: '后来，甲举起蓝伞'},
+    {...base, sentence: 0, quote: '甲举起蓝伞。后来'},
+    {...base, sentence: 5},
+  ], passages);
+  assert.equal(events.length, 0);
+  assert.equal(dropped.quote_not_found, 3);
 });
 
 test('抽取的事件交给规则：同场景无取回 → 冲突；提示同类不止一件 → 证据不足', () => {

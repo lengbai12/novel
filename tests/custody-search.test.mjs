@@ -15,6 +15,21 @@ function mock(events, calls = []) {
 }
 const run = (sources, extract, options = {}) => searchCustodySources(sources, 12000, {check: none, progress: none, extract, ...options});
 
+test('编号+名称的抽取写法与简称对齐，但不合并普通同名物品', async () => {
+  const deposit = event('give', '提线木偶', '叮咚', '叮咚将提线木偶交给庆尘', {to: '庆尘'});
+  const use = event('holds', '透明禁忌物ACE－019，提线木偶', '李叔同', '李叔同抬手看向自己手腕上透明禁忌物ACE－019，提线木偶');
+  const sources = checkSources([original(1, `${deposit.quote}。`)], [], 1, 1, `${use.quote}。`);
+  const result = await run(sources, mock([deposit, use]));
+  assert.equal(result.findings[0]?.item, '提线木偶');
+  assert.equal(result.findings[0]?.source_id, 'original-1');
+  assert.equal(result.findings[0]?.certainty, 'uncertain');
+  const {canonicalItemName} = await import('../src/custody-events.js');
+  assert.equal(canonicalItemName('禁忌物ACE－002天地棋盘'), '天地棋盘');
+  assert.equal(canonicalItemName('红伞'), '红伞');
+  assert.equal(canonicalItemName('蓝伞'), '蓝伞');
+  assert.equal(canonicalItemName('手机，备用'), '手机，备用');
+});
+
 const deposit = event('give', '银印', '许柠', '许柠把银印交给巡夜人', {to: '巡夜人'});
 const use = event('use', '银印', '许柠', '许柠用银印封缄密信');
 
@@ -90,6 +105,19 @@ test('同章明确互斥仍能报警；候选批次失败不得给出物品结�
   assert.equal(failed.incomplete, true);
   assert.deepEqual(failed.findings, []);
   assert.deepEqual(failed.coverage.failed, [{batch: 2, sources: ['original-1'], reason: '接口 HTTP 429'}]);
+});
+
+test('批次瞬态失败可重试，重试成功后不把整体标为未完成', async () => {
+  const sources = checkSources([original(1, `${deposit.quote}。`)], [], 1, 1, `${use.quote}。`);
+  const extract = mock([deposit, use]);
+  let failures = 0;
+  const result = await run(sources, batch => {
+    if (batch[0].sourceId !== 'target' && failures === 0) { failures += 1; throw Error('模拟瞬态失败'); }
+    return extract(batch);
+  }, {retries: 1});
+  assert.equal(result.incomplete, false);
+  assert.equal(result.coverage.failed.length, 0);
+  assert.equal(result.findings[0]?.certainty, 'uncertain');
 });
 
 test('同一引用被抽成持有和使用时，只判断一次，不先覆盖原持有人', async () => {

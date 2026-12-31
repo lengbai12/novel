@@ -5,6 +5,7 @@ import {applyRules, evidenceList} from './rules.mjs';
 import {quotesOverlap, twoWayHit} from './metrics.mjs';
 
 import {EXTRACT_SCHEMA, EXTRACT_SYSTEM, cleanEvents, normalizeName} from '../src/custody-events.js';
+import {custodyPrompt} from '../src/custody-check.js';
 export {EXTRACT_SYSTEM, cleanEvents, normalizeName, orderByText} from '../src/custody-events.js';
 
 // 保守的别名合并：只有当某个名称是且仅是某一个更具体名称的“结尾”（如“伞” ⊂ “蓝伞”），才把它并入后者。
@@ -73,7 +74,7 @@ export async function extractCase(testCase, rawConfig, {signal = new AbortContro
     const result = await streamCompletion({
       config, signal, schema: EXTRACT_SCHEMA, thinking: false, maxTokens: 8000, temperature: 0.1,
       messages: [{role: 'system', content: EXTRACT_SYSTEM},
-        {role: 'user', content: JSON.stringify({passages: passages.map(({id, text}) => ({id, text}))})}],
+        {role: 'user', content: custodyPrompt(passages)}],
       onDelta() {},
     });
     record.raw = result.content;
