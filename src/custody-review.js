@@ -40,7 +40,7 @@ export function applyCustodyReview(report, raw, candidates, sources) {
     const offset = part.offset + part.text.indexOf(answer.evidence_quote);
     if (source.text.slice(offset, offset + answer.evidence_quote.length) !== answer.evidence_quote) throw Error('复核偏移无效');
     // 不允许仅凭模型给出的两个布尔值把普通交出记录升级为同时互斥。
-    const timedState = /时|刻|期间|同时|仍|始终|一直|直到|全程|\d[:：]\d/u.test(answer.evidence_quote)
+    const timedState = /同一时刻|同一时间|期间|同时|仍|始终|一直|直到|全程|\d[:：]\d/u.test(answer.evidence_quote)
       && /握|拿|持|锁|封存|攥|保管|抱|占有|使用|用着|留在|手中|手里/u.test(answer.evidence_quote);
     const hint = item.identity_hint;
     const marked = !hint || [item.target_quote, answer.evidence_quote].every(quote =>
@@ -48,8 +48,19 @@ export function applyCustodyReview(report, raw, candidates, sources) {
     const mixedMarks = hint && [...answer.evidence_quote.matchAll(/([甲乙丙丁戊己庚辛壬癸]字)/gu)]
       .some(match => match[1] !== hint.mark);
     const conflict = answer.verdict === 'conflict' && answer.identity_match && answer.time_overlap && timedState && marked && !mixedMarks;
-    const explained = answer.verdict === 'ok' && marked;
     const span = sources.length - 1 - sources.indexOf(source);
+    // 初次交出不能证明交还。仅接受原证据之后、明确关联该物品的变化依据。
+    const later = span < item.evidence_span || (source.id === item.source_id && offset > item.evidence_offset);
+    const evidence = answer.evidence_quote;
+    const supportsChange = evidence.includes(item.item) && !/没|未|并非|不曾|如果|打算|计划|想要|准备/u.test(evidence)
+      && ((later && /交还|归还|还给|退还|取回|拿回|收回|找回|领回|赎回/u.test(evidence))
+        || (!answer.identity_match && /另一|备用|第二把|第二件|复制品|仿制品/u.test(evidence)));
+    const explained = answer.verdict === 'ok' && marked && !mixedMarks && supportsChange;
+    if (answer.verdict === 'ok' && !explained) {
+      updates.set(item.id, {...item, reviewed: true, uncertainty_kind: 'review_uncertain',
+        reason: '复核未提供足以说明物品已归还、取回或属于不同实物的引文，保留原始线索。'});
+      continue;
+    }
     if (!marked || mixedMarks && answer.verdict === 'conflict') {
       updates.set(item.id, {...item, reviewed: true, reason: '复核引文中的刻字与目标物品不符或混有其他标记，保留原始线索。'});
       continue;
@@ -67,29 +78,71 @@ export function applyCustodyReview(report, raw, candidates, sources) {
     explained: [...(report.explained ?? []), ...items.filter(item => item.certainty === 'ok')]};
 }
 
+const REVIEW_VALIDATION_ERRORS = ['复核未覆盖全部候选', '复核条目无效', '复核引文无法定位', '复核偏移无效'];
+
+function reviewRepairPrompt(pairs, related, message) {
+  return JSON.stringify({
+    task: 'repair_custody_review',
+    instructions: `上一轮复核答案未通过校验（${message}）。请针对 problems 修正，并重新回答 pairs 中每个 id 恰好一次。evidence_quote 必须是 related 中同一 source_id 文本里逐字连续且只出现一次的原文；source_id 必须是 related 中给出的前文编号，不能是 target；verdict/identity_match/time_overlap/reason 仍按原 schema。无法用原文支持结论时 verdict 用 uncertain，但仍须提供可定位的原文引用并说明原因。只返回 JSON findings。`,
+    problems: [{code: 'validation_failed', message}],
+    pairs,
+    related,
+  });
+}
+
 export async function reviewDistantCandidates(ctx, report, sources) {
   if (report.incomplete) return report;
   const eligibleItems = report.findings.filter(eligible);
   if (!eligibleItems.length) return report;
-  const candidates = eligibleItems.slice(0, 4);
   const target = sources.at(-1).text;
-  const pairs = candidates.map(item => ({id: item.id, item: item.item, target_quote: item.target_quote,
-    target_context: target.slice(Math.max(0, item.target_offset - 400), item.target_offset + item.target_quote.length + 400),
-    source_id: item.source_id, evidence_quote: item.evidence_quote, chapters_apart: item.evidence_span}));
-  const prompt = JSON.stringify({pairs, related: report.review_sources});
-  const pending = eligibleItems.length - candidates.length;
-  if (!report.review_sources?.length || tokenBytes(prompt) > 32000) {
-    return {...report, review_note: '前文选段不足或超出复核预算，保留原始线索。'};
+  const review_sources = report.review_sources ?? [];
+  let current = report;
+  for (let offset = 0; offset < eligibleItems.length; offset += 4) {
+    const candidates = eligibleItems.slice(offset, offset + 4);
+    const pairs = candidates.map(item => ({id: item.id, item: item.item, target_quote: item.target_quote,
+      target_context: target.slice(Math.max(0, item.target_offset - 400), item.target_offset + item.target_quote.length + 400),
+      source_id: item.source_id, evidence_quote: item.evidence_quote, chapters_apart: item.evidence_span}));
+    let related = review_sources;
+    let prompt = JSON.stringify({pairs, related});
+    if (review_sources.length && tokenBytes(prompt) > 32000) {
+      const needed = new Set(candidates.map(item => item.source_id));
+      const subset = review_sources.filter(source => needed.has(source.id));
+      const compact = subset.length ? JSON.stringify({pairs, related: subset}) : '';
+      if (compact && tokenBytes(compact) <= 32000) { related = subset; prompt = compact; }
+    }
+    if (!related.length || tokenBytes(prompt) > 32000) {
+      return {...current, review_note: '前文选段不足或超出复核预算，保留原始线索。',
+        review_failed: true, review_error: 'budget'};
+    }
+    const attemptReview = async (requestPrompt, retrying) => {
+      try {
+        ctx.update?.({stage: `复核 ${pairs.length} 条远距物品线索${retrying ? '（纠正）' : ''}`});
+        const result = await ctx.generate(DISTANT_REVIEW_SYSTEM, requestPrompt,
+          {maxTokens: 4000, temperature: 0.1, schema: DISTANT_REVIEW_SCHEMA, thinking: false});
+        ctx.check?.();
+        let parsed;
+        try { parsed = JSON.parse(result.content); } catch { throw Error('复核未覆盖全部候选'); }
+        const applied = applyCustodyReview({...current, review_sources: related}, parsed, candidates, sources);
+        return {ok: true, applied: {...applied, review_sources: current.review_sources}};
+      } catch (error) {
+        ctx.check?.();
+        const message = String(error?.message ?? '');
+        const validation = REVIEW_VALIDATION_ERRORS.includes(message);
+        const network = /无法调用模型 API|Failed to fetch|network error|模型响应空闲超时|TimeoutError/i.test(message)
+          || /^模型 API 返回 (408|429|5\d\d)\b/.test(message);
+        if (validation && !retrying) {
+          const repairPrompt = reviewRepairPrompt(pairs, related, message);
+          if (tokenBytes(repairPrompt) <= 32000) return {retry: repairPrompt};
+        }
+        return {ok: false, error: {review_failed: true, review_error: network ? 'network' : 'invalid'}};
+      }
+    };
+    let outcome = await attemptReview(prompt, false);
+    if (outcome.retry) outcome = await attemptReview(outcome.retry, true);
+    if (!outcome.ok) {
+      return {...current, review_note: '远距复核请求失败或答案未通过校验，保留原始线索。', ...outcome.error};
+    }
+    current = outcome.applied;
   }
-  try {
-    ctx.update?.({stage: `复核 ${pairs.length} 条远距物品线索`});
-    const result = await ctx.generate(DISTANT_REVIEW_SYSTEM, prompt,
-      {maxTokens: 4000, temperature: 0.1, schema: DISTANT_REVIEW_SCHEMA, thinking: false});
-    ctx.check?.();
-    const reviewed = applyCustodyReview(report, JSON.parse(result.content), candidates, sources);
-    return {...reviewed, review_note: pending ? `另有 ${pending} 条远距线索未复核。` : ''};
-  } catch {
-    ctx.check?.();
-    return {...report, review_note: '远距复核请求失败或答案未通过校验，保留原始线索。'};
-  }
+  return {...current, review_note: ''};
 }

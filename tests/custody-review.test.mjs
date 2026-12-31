@@ -15,6 +15,20 @@ const search = () => searchCustodySources(sources,12000,{check(){}, progress(){}
 const answer = {id:1,verdict:'conflict',identity_match:true,time_overlap:true,source_id:'if-2',evidence_quote:bridge,reason:'钟响时两人分别持有同一把伞'};
 const mock = (...findings) => ({generate:async()=>({content:JSON.stringify({findings})})});
 
+test('初次交出与否定归还不能解释变化，立刻拿起不能证明时点重叠', async () => {
+  const report = await search();
+  const result = await reviewDistantCandidates(mock({...answer, verdict:'ok', source_id:'if-1', evidence_quote:first}), report, sources);
+  assert.equal(result.findings[0].certainty, 'uncertain');
+  assert.equal(result.explained.length, 0);
+  for (const [quote, verdict] of [['守门人没有归还蓝伞', 'ok'], ['守门人立刻拿起蓝伞', 'conflict']]) {
+    const changed = sources.map(s => ({...s,text:s.text.replace(bridge,quote)}));
+    const fresh = await searchCustodySources(changed,12000,{check(){},progress(){},extract});
+    const checked = await reviewDistantCandidates(mock({...answer,verdict,evidence_quote:quote}),fresh,changed);
+    assert.equal(checked.findings[0].certainty, 'uncertain');
+    assert.equal(checked.findings[0].reviewed, true);
+  }
+});
+
 test('回查能引用中段原句，定位到原章，复核前后快照隔离',async()=>{
   const report=await search();
   let prompt;
@@ -61,6 +75,40 @@ test('缺批、同章和超出预算时不额外调用，主动取消不吞掉',
     {review_sources:[{text:'长'.repeat(12000)}]}]) await reviewDistantCandidates(ctx,{...report,...args},sources);
   assert.equal(calls,0);
   await assert.rejects(reviewDistantCandidates({...ctx,check(){throw Error('取消');}},report,sources),/取消/);
+});
+
+test('复核按每批 4 条循环处理全部候选，预算不足标记 review_failed', async () => {
+  const targetText = sources.at(-1).text;
+  const item = id => ({id, item: '蓝伞', category: 'custody', certainty: 'uncertain',
+    uncertainty_kind: 'time_gap', evidence_span: 2, target_quote: use,
+    target_offset: targetText.indexOf(use), source_id: 'if-2', source_label: '第2章',
+    evidence_quote: bridge, reason: '待核对'});
+  const report = {findings: [1, 2, 3, 4, 5].map(item), review_sources: [{...sources[1], offset: 0}]};
+  let calls = 0;
+  const ctx = {generate: async (_system, prompt) => {
+    calls += 1;
+    const {pairs} = JSON.parse(prompt);
+    return {content: JSON.stringify({findings: pairs.map(pair => ({...answer, id: pair.id,
+      source_id: 'if-2', evidence_quote: bridge}))})};
+  }};
+  const reviewed = await reviewDistantCandidates(ctx, report, sources);
+  assert.equal(calls, 2);
+  assert.equal(reviewed.review_failed, undefined);
+  assert.equal(reviewed.findings.length, 5);
+  assert.ok(reviewed.findings.every(item => item.reviewed));
+  const budget = await reviewDistantCandidates(ctx, {...report, review_sources: []}, sources);
+  assert.equal(budget.review_failed, true);
+  assert.equal(budget.review_error, 'budget');
+});
+
+test('复核网络错误与 HTTP 5xx 归类为 network，普通校验错误归类为 invalid', async () => {
+  const report = await search();
+  const network = await reviewDistantCandidates({generate(){throw Error('无法调用模型 API：TypeError: Failed to fetch');}}, report, sources);
+  assert.equal(network.review_error, 'network');
+  const http = await reviewDistantCandidates({generate(){throw Error('模型 API 返回 503：繁忙');}}, report, sources);
+  assert.equal(http.review_error, 'network');
+  const invalid = await reviewDistantCandidates(mock({...answer, evidence_quote: '不存在的引文'}), report, sources);
+  assert.equal(invalid.review_error, 'invalid');
 });
 
 test('同章线索不误报为远距，没命中前文与未抽取到具名物品分别提示', async () => {
@@ -115,4 +163,80 @@ test('刻字名与省略写法在检索中对应；乙字持有不能升级为�
   assert.equal((await review(state)).findings[0].certainty,'conflict');
   assert.equal((await review(other)).findings[0].certainty,'uncertain');
   assert.equal((await review(`${state}。${other}`)).findings[0].certainty,'uncertain');
+});
+
+
+test('复核校验失败后对同一批做一次定向纠错，成功时应用结果', async () => {
+  const report = await search();
+  const prompts = [];
+  const ctx = {generate: async (_system, prompt) => {
+    prompts.push(JSON.parse(prompt));
+    if (prompts.length === 1) return {content: JSON.stringify({findings: [{...answer, evidence_quote: '不存在的引文'}]})};
+    return {content: JSON.stringify({findings: [answer]})};
+  }};
+  const result = await reviewDistantCandidates(ctx, report, sources);
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[1].task, 'repair_custody_review');
+  assert.deepEqual(prompts[1].pairs, prompts[0].pairs);
+  assert.deepEqual(prompts[1].related, prompts[0].related);
+  assert.equal(result.review_failed, undefined);
+  assert.equal(result.findings[0].certainty, 'conflict');
+});
+
+test('复核回答不是 JSON 时只纠正一次', async () => {
+  let calls = 0;
+  const result = await reviewDistantCandidates({generate: async () => ++calls === 1
+    ? {content: 'not-json'} : mock(answer).generate()}, await search(), sources);
+  assert.equal(calls, 2);
+  assert.equal(result.findings[0].reviewed, true);
+});
+
+test('复核纠错后仍失败只调用两次且不修改原始候选', async () => {
+  const report = await search();
+  const snapshot = JSON.stringify(report.findings);
+  let calls = 0;
+  const ctx = {generate: async () => { calls += 1; return {content: JSON.stringify({findings: [{...answer, evidence_quote: '不存在的引文'}]})}; }};
+  const result = await reviewDistantCandidates(ctx, report, sources);
+  assert.equal(calls, 2);
+  assert.equal(result.review_failed, true);
+  assert.equal(result.review_error, 'invalid');
+  assert.equal(JSON.stringify(report.findings), snapshot);
+  assert.equal(result.findings[0].reviewed, undefined);
+});
+
+
+test('预算裁剪后只允许引用本批实际发送的前文选段', async () => {
+  const report = await search();
+  const sourceId = report.findings[0].source_id;
+  const excluded = sourceId === 'if-1' ? 'if-2' : 'if-1';
+  const padded = {id: excluded, offset: 0, text: '填充'.repeat(12000)};
+  const needed = {id: sourceId, offset: 0, text: sources.find(item => item.id === sourceId).text};
+  const limited = {...report, review_sources: [needed, padded]};
+  const seen = [];
+  let calls = 0;
+  const ctx = {generate: async (_system, prompt) => {
+    calls += 1;
+    const parsed = JSON.parse(prompt);
+    seen.push(parsed.related.map(source => source.id));
+    const quote = sourceId === 'if-1' ? first : bridge;
+    const otherQuote = excluded === 'if-1' ? first : bridge;
+    return {content: JSON.stringify({findings: [{...answer, source_id: excluded, evidence_quote: otherQuote}]})};
+  }};
+  const result = await reviewDistantCandidates(ctx, limited, sources);
+  assert.deepEqual(seen[0], [sourceId]);
+  assert.equal(calls, 2);
+  assert.equal(result.review_failed, true);
+  assert.equal(result.review_error, 'invalid');
+  assert.equal(result.review_sources.length, 2);
+  let okCalls = 0;
+  const okCtx = {generate: async (_system, prompt) => {
+    okCalls += 1;
+    assert.deepEqual(JSON.parse(prompt).related.map(source => source.id), [sourceId]);
+    const quote = sourceId === 'if-1' ? first : bridge;
+    return {content: JSON.stringify({findings: [{...answer, source_id: sourceId, evidence_quote: quote}]})};
+  }};
+  const okResult = await reviewDistantCandidates(okCtx, limited, sources);
+  assert.equal(okCalls, 1);
+  assert.equal(okResult.review_failed, undefined);
+  assert.equal(okResult.review_sources.length, 2);
 });

@@ -110,6 +110,17 @@ test('段落 id 标错但引用在全部输入中唯一出现时，按原文纠�
   assert.equal(checkCustodySources({events: [{...wrong, passage: 'target', quote: '并不存在'}]}, sources).incomplete, true);
 });
 
+test('真实 take 误填 to 且原句没有给予动词时不会被反转成 give', () => {
+  const sources = [{id: 'original-1', label: '前文', text: '守门人拿着蓝伞。'},
+    {id: 'target', label: '待查', text: '旅人从守门人手里拿回蓝伞。'}];
+  const events = [
+    {passage: 'original-1', kind: 'holds', item: '蓝伞', actor: '守门人', to: '', from: '', quote: '守门人拿着蓝伞', plural_hint: false},
+    {passage: 'target', kind: 'take', item: '蓝伞', actor: '旅人', to: '守门人', from: '守门人', quote: '旅人从守门人手里拿回蓝伞', plural_hint: false},
+  ];
+  const result = checkCustodySources({events}, sources);
+  assert.equal(result.repaired.direction, 0);
+});
+
 test('把“交回”标成 take 并带接收者时，按 give 处理，后续使用不再误报', () => {
   const sources = [{id: 'original-1', label: '前文', text: '教练把秒表交给队员。'},
     {id: 'target', label: '待查', text: '队员把秒表交回教练手里。教练用它计时。'}];
@@ -234,4 +245,89 @@ test('断点只保存校验通过的批次，下次补齐后重新汇总', async
   assert.equal(second.coverage.reused, 1);
   assert.equal(second.incomplete, false);
   assert.equal(second.findings[0].evidence_quote, prior);
+});
+
+
+test('抽取引用校验失败后做一次定向纠错，第二次通过才接受并写检查点', async () => {
+  const {checkCustodyBatches, custodyRepairPrompt} = await import('../src/custody-check.js');
+  const text = `${retained}。${simultaneous}。`;
+  const sources = [{id: 'target', text}];
+  const batches = [[{id: 'target', sourceId: 'target', offset: 0, text}]];
+  const calls = [];
+  const saved = [];
+  const good = {events: [event('holds', retained, {actor: '守门人', passage: 'target', sentence: 0}),
+    event('use', simultaneous, {passage: 'target', sentence: 1})]};
+  const bad = {events: [event('use', '不存在的引文', {passage: 'target', sentence: 0})]};
+  const report = await checkCustodyBatches(sources, batches, {
+    check() {}, progress() {},
+    requireSentence: true,
+    checkpoint: {async load() { return null; }, async save(_i, raw) { saved.push(raw); }},
+    extract: async (batch, repair) => {
+      calls.push(repair || null);
+      return calls.length === 1 ? bad : good;
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], null);
+  assert.equal(calls[1].diagnosis.issues[0].code, 'quote_not_found');
+  assert.match(custodyRepairPrompt(batches[0], calls[1].diagnosis), /repair_custody_events/);
+  assert.equal(report.incomplete, false);
+  assert.equal(report.findings.length, 1);
+  assert.deepEqual(saved, [good]);
+});
+
+test('两次校验都失败不保存未校验结果，且不再进入通用重试', async () => {
+  const {checkCustodyBatches} = await import('../src/custody-check.js');
+  const text = `${retained}。`;
+  const sources = [{id: 'target', text}];
+  const batches = [[{id: 'target', sourceId: 'target', offset: 0, text}]];
+  const bad = {events: [event('use', '不存在的引文', {passage: 'target', sentence: 0})]};
+  let calls = 0;
+  let saves = 0;
+  const report = await checkCustodyBatches(sources, batches, {
+    check() {}, progress() {}, retries: 3, requireSentence: true,
+    checkpoint: {async load() { return null; }, async save() { saves += 1; }},
+    extract: async () => { calls += 1; return bad; },
+  });
+  assert.equal(calls, 2);
+  assert.equal(saves, 0);
+  assert.equal(report.incomplete, true);
+  assert.equal(report.coverage.failed[0].reason, '事件引用无法定位');
+});
+
+test('严格路径拒绝非整数 sentence，旧路径保持兼容', async () => {
+  const {locateEvents} = await import('../src/custody-check.js');
+  const sources = [{id: 'target', text: `${retained}。`}];
+  const raw = {events: [event('holds', retained, {passage: 'target', sentence: 0})]};
+  assert.equal(locateEvents(raw, sources, {requireSentence: true}).invalid, undefined);
+  for (const sentence of ['0', 0.5, -1, null]) {
+    const bad = {events: [{...raw.events[0], sentence}]};
+    assert.equal(locateEvents(bad, sources, {requireSentence: true}).invalid, '事件结构无效');
+    assert.equal(locateEvents(bad, sources).invalid, undefined);
+  }
+});
+
+test('严格抽取拒绝跨段猜位置，纠错调用失败也不再通用重试', async () => {
+  const {locateEvents, checkCustodyBatches} = await import('../src/custody-check.js');
+  const batch = ['甲拿蓝伞。', '乙撑蓝伞。'].map((text, i) => ({id: String(i), sourceId: String(i), offset: 0, text}));
+  for (const sentence of [0, 99]) {
+    const raw = {events: [event('use', '乙撑蓝伞', {passage: '0', sentence})]};
+    const result = locateEvents(raw, batch, {requireSentence: true});
+    assert.equal(result.invalid, '事件引用无法定位');
+    assert.equal(result.diagnosis.issues[0].code, 'wrong_passage');
+  }
+  let calls = 0;
+  const report = await checkCustodyBatches(batch, [batch], {requireSentence: true, retries: 3, check() {}, progress() {},
+    extract(_, repair) { calls++; if (repair) throw Error('模型 API 返回 503'); return {}; }});
+  assert.equal(calls, 2);
+  assert.equal(report.incomplete, true);
+});
+
+test('编号与引文不符时，保存后续跑仍保留冲突标志', async () => {
+  const {attachItemMetadata} = await import('../src/custody-check.js');
+  for (const quote of ['甲拿着蓝伞', '甲拿着编号 XYZ 的蓝伞']) {
+    const row = attachItemMetadata({item: '编号 ABC 的蓝伞', quote});
+    assert.equal(row.serial, null);
+    assert.deepEqual(attachItemMetadata(JSON.parse(JSON.stringify(row))), row);
+  }
 });

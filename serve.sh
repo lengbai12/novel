@@ -6,7 +6,7 @@ MODEL="${MODEL:-$ROOT/Qwen3.5-9B-MTP-Q4_0.gguf}"
 CTX="${CTX:-262144}"
 KV="${KV:-q4_0}"
 # Origins of the static site that calls this server; add the Pages URL when used.
-CORS_ORIGINS="${CORS_ORIGINS:-http://127.0.0.1:8080,http://localhost:8080}"
+CORS_ORIGINS="${CORS_ORIGINS:-http://127.0.0.1:8100,http://localhost:8100}"
 exec "$ROOT/llama-b11960/llama-server" \
   --model "$MODEL" --alias qwen3.5-9b \
   --host 127.0.0.1 --port "${PORT:-8000}" \

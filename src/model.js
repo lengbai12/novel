@@ -20,7 +20,7 @@ const PROVIDER_CONTEXT = {
 };
 const MODEL_CHECK_TIMEOUT_MS = 10000;
 // Idle limit between received chunks, matching the socket timeout of the Python transport.
-const STREAM_IDLE_TIMEOUT_MS = 1800000;
+const STREAM_IDLE_TIMEOUT_MS = 180000;
 
 // Reproduces Python json.dumps(value, ensure_ascii=False) separators and escaping.
 function pyJSON(value) {

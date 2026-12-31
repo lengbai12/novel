@@ -5,6 +5,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {loadModelConfig} from './config.mjs';
 import {EXTRACT_SYSTEM, extractCase, summarizeExtraction} from './extract.mjs';
+import {custodyPrompt} from '../src/custody-check.js';
 import {formatBaselines, formatScore, score} from './metrics.mjs';
 import {validateCase} from './rules.mjs';
 
@@ -18,7 +19,7 @@ if (problems.length || !cases.length) { console.error(problems.join('\n') || '�
 const {config, keyFile} = await loadModelConfig(here);
 if (args.includes('--dry-run')) {
   const first = cases[0];
-  console.log(`system:\n${EXTRACT_SYSTEM}\n\nuser:\n${JSON.stringify({passages: first.passages.filter(p => p.scope !== 'later_original').map(({id, text}) => ({id, text}))}, null, 2)}`);
+  console.log(`system:\n${EXTRACT_SYSTEM}\n\nuser:\n${custodyPrompt(first.passages.filter(p => p.scope !== 'later_original'))}`);
   console.log(`\n模型：${config.model}  接口：${config.api_url}  共 ${cases.length} 例`);
   process.exit(0);
 }

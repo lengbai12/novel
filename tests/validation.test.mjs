@@ -31,3 +31,18 @@ test('rejects a zero, negative or fractional word count', () => {
     );
   }
 });
+
+test('accepts an optional rejoin chapter after the fork and within the book', () => {
+  for (const rejoinChapter of [null, undefined, 2, 12]) {
+    assert.doesNotThrow(() => validateBranchInput({forkChapter: 1, chapterCount: 12, chapterWords: 1200, rejoinChapter}));
+  }
+});
+
+test('rejects a rejoin chapter at or before the fork, or beyond the book', () => {
+  for (const rejoinChapter of [0, 1, -2, 13, 2.5]) {
+    assert.throws(
+      () => validateBranchInput({forkChapter: 1, chapterCount: 12, chapterWords: 1200, rejoinChapter}),
+      /接回章节必须在第 2 章到第 12 章之间/,
+    );
+  }
+});
