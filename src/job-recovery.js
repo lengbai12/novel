@@ -1,7 +1,7 @@
 // sessionStorage 按标签页隔离，刷新后保留，关闭标签页后清除。
 // 只保存恢复所需字段，不保存 Key、API URL、请求对象或思考内容。
 const KEY = 'qilu.job-recovery';
-const FIELDS = ['id', 'status', 'stage', 'progress', 'total', 'book_id', 'branch_id',
+const FIELDS = ['id', 'kind', 'status', 'stage', 'progress', 'total', 'book_id', 'branch_id',
   'draft', 'draft_chapter', 'published', 'error', 'check_report'];
 const STATUSES = ['queued', 'running', 'done', 'error', 'cancelled'];
 

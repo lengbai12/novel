@@ -20,6 +20,8 @@ test('刷新恢复完整草稿并将运行任务标为中断', () => {
   assert.equal(job.result.branch_id, 'branch');
   assert.equal(job.recovered, true);
   assert.match(job.error, /不会自动调用模型/);
+  saveJob({id: 'k', kind: 'consistency', status: 'done'}, s);
+  assert.equal(loadJob(s).kind, 'consistency');
 });
 
 test('错误和取消状态及原因保留', () => {
