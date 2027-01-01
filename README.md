@@ -144,7 +144,7 @@ python3 -m http.server 8100 --bind 127.0.0.1 --directory static
   草稿恢复、SSE 分块/截断/取消/错误等。
 - `npm run test:browser`（或 `node tests/browser-integration.mjs`）：真实浏览器 + 真实 IndexedDB 的集成验证，
   使用合成小说、合成模型响应和独立临时 Chrome 配置目录，不联网、不调用真实模型。
-  需要本机 Chrome，可用 `CHROME_PATH` 指定路径；未加入 `npm test`，但 GitHub Actions 的 `test` job 会在 PR/main 上先跑单测和 `npm run build` 再跑它，部署 job 依赖 `test`。
+  需要本机 Chrome，可用 `CHROME_PATH` 指定路径；未加入 `npm test`，但 GitHub Actions 的 `test` job 会在 PR/main 上先跑单测和 `npm run build` 再跑它。
 
 ## 已知限制
 
